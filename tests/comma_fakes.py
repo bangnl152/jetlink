@@ -102,7 +102,7 @@ def cable_netdev(tmp: Path, name: str = 'usb1') -> Path:
 
 
 def run_script(tmp: Path, *args: str, timeout: float | None = None, iptables: Path | None = None,
-               script: Path | None = None) -> subprocess.CompletedProcess:
+               script: Path | None = None, ip: Path | None = None) -> subprocess.CompletedProcess:
   """jetlink-root.sh *args (or `script`), as the user running the tests, on the fakes under `tmp`."""
   env = {
     **os.environ,
@@ -119,5 +119,7 @@ def run_script(tmp: Path, *args: str, timeout: float | None = None, iptables: Pa
     'JETLINK_SYS_NET': str(tmp / 'net'),
     # nothing on this machine's tables: a fake, or a name nothing answers to
     'JETLINK_IPTABLES': str(iptables or tmp / 'no-iptables'),
+    'JETLINK_IP': str(ip or tmp / 'no-ip'),
+    'JETLINK_DIAL_FILE': str(tmp / 'jetlink_tcp_server'),
   }
   return subprocess.run(['bash', str(script or root.SCRIPT), *args], env=env, capture_output=True, text=True, timeout=timeout)

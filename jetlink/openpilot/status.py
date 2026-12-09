@@ -168,7 +168,11 @@ def link_transport(mode: str | None = None, live: dict | None = None) -> str:
   or an iPhone dialed in over the network one. `live` is the owner's record;
   without it, `mode` stands in until the owner has said. Never raises."""
   if mode == 'wifi':
-    return "Wi-Fi ({}:{})".format(*WIFI_DIAL)
+    from jetlink.openpilot.settings import dial_configured
+    try:
+      return f"Wi-Fi ({dial_configured() or '{}:{}'.format(*WIFI_DIAL)})"
+    except Exception:
+      return "Wi-Fi ({}:{})".format(*WIFI_DIAL)
   try:
     if live is not None and live.get('link') in ('usb', 'cable'):
       kind, peer = live['link'], live.get('peer')

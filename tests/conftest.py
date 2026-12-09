@@ -42,3 +42,11 @@ def fake_aio(request, monkeypatch):
     return
   from jetlink.transport import ffs
   monkeypatch.setattr(ffs, '_open_aio', FakeAio)
+
+
+@pytest.fixture(autouse=True)
+def no_dial_file(monkeypatch, tmp_path_factory):
+  """The Wi-Fi dial file (settings.DIAL_FILE) is one in a fresh directory,
+  absent until a test writes it: never a machine's own /data."""
+  from jetlink.openpilot import settings
+  monkeypatch.setattr(settings, 'DIAL_FILE', tmp_path_factory.mktemp('dial') / 'jetlink_tcp_server')

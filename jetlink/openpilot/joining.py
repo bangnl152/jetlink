@@ -347,6 +347,10 @@ class JoiningModelState:
   def _run_big(self, bufs, transforms, inputs, after_enqueue):
     big = self._big
     started = time.monotonic()
+    # a modeld whose run() takes prepare_only (qmpilot's modeld_v2) hands the
+    # small model's bool here, not a callback
+    if not callable(after_enqueue):
+      after_enqueue = None
     try:
       result = big.run(bufs, transforms, inputs, after_enqueue)
     except Exception as e:

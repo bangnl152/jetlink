@@ -39,6 +39,12 @@ MODEL_WAIT = 60.0
 # one dial of the phone over Wi-Fi: a refused or unreachable one fails at once,
 # and a suspended app can leave one hanging. connect_patiently dials again
 DIAL_TIMEOUT = 1.0
+# Over Wi-Fi: how often a dial may ask root to tune the route to the phone
+# again, how long that may take, and the minimum retransmit timeout it sets
+# (jetlink-root.sh wifi tune)
+TUNE_PERIOD = 30.0
+TUNE_TIMEOUT = 5.0
+TUNE_RTO = '30ms'
 # how long the load may wait for the early gadget bind; a provisioning run may
 # still be letting go of the endpoints
 PRESENT_TIMEOUT = 5.0
@@ -108,6 +114,9 @@ class Link:
     self.loan = None
     self._lock = threading.Lock()
     self._abandoned = False
+    # the last host whose route was tuned, and when (_tune)
+    self._tuned: str | None = None
+    self._tuned_at = 0.0
 
   def open(self, deadline: float | None = None):
     """The client, opening one if we have not got one yet, or if the one held
@@ -117,7 +126,9 @@ class Link:
       self.close()
     if self.client is None and self.dial is not None:
       from jetlink.client import FRAME_TIMEOUT, JetlinkClient
-      host, port = self.dial
+      from jetlink.openpilot.settings import wifi_dial
+      host, port = wifi_dial(self.dial)
+      self._tune(host)
       self.client = JetlinkClient.open_tcp(host, port, connect_timeout=DIAL_TIMEOUT, deadline=FRAME_TIMEOUT,
                                            name=self.name)
       self.log.warning("jetlink: dialed the phone at %s:%d over Wi-Fi", host, port)
@@ -126,6 +137,21 @@ class Link:
       self.client = connect(self.log, name=self.name, loan=self._borrow(deadline),
                             wait=_left(deadline, lending.BORROW_TIMEOUT))
     return self.client
+
+  def _tune(self, host: str) -> None:
+    """The route to a phone over Wi-Fi with a short retransmit timeout
+    (jetlink-root.sh wifi tune), before the dial, so the socket has it: a lost
+    segment otherwise waits out Linux's 200 ms minimum, four frames held. At
+    most once per TUNE_PERIOD per host; NetworkManager drops the route when
+    Wi-Fi reconnects, which drops the link too, and the next dial puts it back.
+    Off a comma, nothing."""
+    now = time.monotonic()
+    if self._tuned == host and now - self._tuned_at < TUNE_PERIOD:
+      return
+    self._tuned, self._tuned_at = host, now
+    from jetlink.comma import root
+    if root.run('wifi', 'tune', host, timeout=TUNE_TIMEOUT):
+      self.log.info("jetlink: the route to %s retransmits after %s", host, TUNE_RTO)
 
   def adopt(self, client) -> bool:
     """Take a client another thread opened. False once we have given up waiting

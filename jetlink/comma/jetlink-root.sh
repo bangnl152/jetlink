@@ -152,7 +152,7 @@ PROC_SYS=${JETLINK_PROC_SYS:-/proc/sys}
 SYSCTL_PREV=${JETLINK_SYSCTL_PREV:-/dev/shm/jetlink-sysctl-prev}
 
 usage() {
-  echo "usage: $0 gadget [--ios] | net | rps | check | teardown | port hold|off|device|reset|source|sink | udc apply|restore|start|stop | vm apply|restore | draw off|on | boot SETTING" >&2
+  echo "usage: $0 gadget [--ios] | net | rps | check | teardown | port hold|off|device|reset|source|sink | udc apply|restore|start|stop | vm apply|restore | draw off|on | boot SETTING | wifi tune HOST" >&2
   exit 2
 }
 
@@ -707,9 +707,44 @@ cmd_boot() {
   [[ $# -eq 1 ]] || usage
   local mode
   mode=$(cat "$1" 2>/dev/null) || return 0
-  # USB (1) and iOS (2) hold the port; off (0) and Wi-Fi (3) leave it alone
+  # USB (1) and iOS (2) hold the port; off (0) and Wi-Fi (3) leave it alone,
+  # as does a server named in the Wi-Fi dial file (settings.DIAL_FILE)
   [[ "$mode" == 1 || "$mode" == 2 ]] || return 0
+  [[ -n "$(tr -d '[:space:]' < "${JETLINK_DIAL_FILE:-/data/jetlink_tcp_server}" 2>/dev/null)" ]] && return 0
   cmd_draw off
+}
+
+# The phone over Wi-Fi (the wifi setting): Linux resends a lost segment after
+# 200 ms at the least, and to a phone a hop away that is one lost packet
+# turned into a stall of four frames. A host route to HOST with a short
+# rto_min and quickack, which a socket takes when it connects, so modeld asks
+# before each dial (link.Link._tune). Only for a HOST on the link itself (no
+# gateway between, so the route cannot send it anywhere new); NetworkManager
+# drops it when the Wi-Fi reconnects, and a reboot clears it. Safe to repeat.
+WIFI_RTO_MIN=${JETLINK_WIFI_RTO_MIN:-30ms}
+IP=${JETLINK_IP:-ip}
+
+cmd_wifi() {
+  [[ "${1:-}" == tune && $# -eq 2 ]] || usage
+  local host=$2 route dev
+  if [[ ! "$host" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+    echo "jetlink: wifi tune: $host is not an IPv4 address" >&2
+    exit 1
+  fi
+  route=$("$IP" -4 route get "$host" 2>/dev/null | head -n 1)
+  if [[ -z "$route" ]]; then
+    echo "jetlink: wifi tune: no route to $host" >&2
+    exit 1
+  fi
+  # through a gateway, or this device's own address: nothing to tune
+  [[ "$route" == *" via "* || "$route" == local* ]] && return 0
+  dev=$(sed -n 's/.* dev \([^ ]*\).*/\1/p' <<<"$route")
+  [[ -n "$dev" && "$dev" != lo ]] || return 0
+  "$IP" -4 route show "$host/32" dev "$dev" 2>/dev/null | grep -q "rto_min" && return 0
+  if ! "$IP" -4 route replace "$host/32" dev "$dev" rto_min "$WIFI_RTO_MIN" quickack 1; then
+    echo "jetlink: wifi tune: could not set the route to $host on $dev" >&2
+    exit 1
+  fi
 }
 
 cmd=${1:-}
@@ -725,5 +760,6 @@ case "$cmd" in
   vm) cmd_vm "$@" ;;
   draw) cmd_draw "$@" ;;
   boot) cmd_boot "$@" ;;
+  wifi) cmd_wifi "$@" ;;
   *) usage ;;
 esac

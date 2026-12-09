@@ -169,6 +169,15 @@ class JoiningBase(unittest.TestCase):
 
 
 class JoiningTest(JoiningBase):
+  def test_a_prepare_only_bool_is_not_the_large_models_callback(self):
+    # a modeld whose run() takes prepare_only hands the small model's bool
+    # down the after_enqueue slot; the large model must not call it
+    s = self._driving(dead=False)
+    seen = []
+    self.big.run = lambda bufs, transforms, inputs, after_enqueue=None: seen.append(after_enqueue) or {'from': 'big'}
+    self.assertEqual(s.run({}, {}, {}, False), {'from': 'big'})
+    self.assertEqual(seen, [None])
+
   def test_only_the_join_and_record_threads_run_and_they_leave_modelds_realtime_core_first(self):
     # created after config_realtime_process(7, 54), they inherit SCHED_FIFO on
     # core 7 and drop it before anything else. Nothing polls for in_control:
