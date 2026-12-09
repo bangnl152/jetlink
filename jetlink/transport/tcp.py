@@ -30,6 +30,8 @@ DEFAULT_PORT = 5599
 # The comma's end of the USB network link a phone dials (jetlink-root.sh gadget --ios).
 # A connection whose local address is this one is a cable, not a LAN.
 CABLE_ADDRESS = '192.168.60.1'
+# frames that may be unanswered over Wi-Fi or a LAN (TcpTransport.max_in_flight)
+MAX_IN_FLIGHT = 2
 
 
 class TcpTransport(StreamTransport):
@@ -37,6 +39,7 @@ class TcpTransport(StreamTransport):
     super().__init__()
     self.sock = sock
     self._timeout: float | None = -1.0  # force the first settimeout
+    self._cable: bool | None = None     # on_the_cable(), once asked
     _tune(sock)
     # (socket connected to the server's frame port, its token); see use_datagrams
     self._udp: tuple[socket.socket, int] | None = None
@@ -90,6 +93,20 @@ class TcpTransport(StreamTransport):
   @property
   def datagrams(self) -> bool:
     return self._udp is not None
+
+  @property
+  def max_in_flight(self) -> int:
+    """Frames the caller may have unanswered before one it can do without
+    is not sent (JetlinkClient.infer_begin): 2 over Wi-Fi or a LAN. try_send
+    cannot see a busy socket there, and a 4 MB send buffer took ten frames
+    during a Wi-Fi stall of a few hundred ms, which the phone then ran in
+    turn, every one late: twelve held frames in a row for one stall. 0 on
+    the cable and with datagrams, whose own rules hold."""
+    if self.datagrams:
+      return 0
+    if self._cable is None:   # asked every frame; a socket's ends do not move
+      self._cable = self.on_the_cable()
+    return 0 if self._cable else MAX_IN_FLIGHT
 
   def send_datagrams(self, msg_type: int, seq: int, parts=(), flags: int = 0, wait: bool = True) -> bool:
     """The message as `datagrams`, one sendmsg each, once use_datagrams took

@@ -71,6 +71,9 @@ SETTLING_FRAMES = 3
 TELEMETRY_EVERY = 2
 # telemetry goes to the log at most this often
 TELEMETRY_PERIOD = 1.0
+# and the round trips of the frames answered in between (client.rtt_stats),
+# with what compression saved, this often
+RTT_LOG_PERIOD = 10.0
 # frames Trips keeps the timings of: a minute at 20 Hz
 TRIPS_KEPT = 1200
 
@@ -189,6 +192,7 @@ class JetlinkModelState:
     self._frame_id = 0
     self._last_logged = 0.0
     self._last_hold_logged = 0.0
+    self._last_rtt_logged = time.monotonic()
     self.trips = Trips()
     # the frame prepared and not yet ended, if any
     self._frame: Frame | None = None
@@ -221,7 +225,22 @@ class JetlinkModelState:
     self._event("jetlinkTelemetry", dead=bool(self.client.dead), **telemetry)
     send = getattr(self.client.t, 'last_send', None)
     if send:
-      self._event("jetlinkSend", nonce=self.client.nonce, frame=self._frame_id, totals=self.client.t.send_totals.copy(), **send)
+      self._event("jetlinkSend", nonce=self.client.nonce, frame=self._frame_id, totals=self.client.t.send_totals.copy(),
+                  **send, **getattr(self.client, 'codec_stats', dict)())
+
+  def _log_rtt(self) -> None:
+    """Every RTT_LOG_PERIOD, one line of the round trips of the frames
+    answered in it, the server's time and the link's apart, with frames
+    skipped and lost and the codec's numbers: on a phone over Wi-Fi, the
+    link's share is what decides how many frames are held."""
+    now = time.monotonic()
+    if now - self._last_rtt_logged < RTT_LOG_PERIOD:
+      return
+    self._last_rtt_logged = now
+    stats = getattr(self.client, 'rtt_stats', dict)()
+    if stats:
+      stats.update(getattr(self.client, 'codec_stats', dict)())
+      self._log.warning("jetlink: rtt %s", ' '.join(f'{k}={v}' for k, v in stats.items()))
 
   def prepare(self, bufs: dict, transforms: dict[str, np.ndarray], inputs: dict[str, np.ndarray]) -> None:
     """Take this frame up: start the warp, and while the GPU runs it, read
@@ -253,6 +272,7 @@ class JetlinkModelState:
     # the GPU is warping; nothing below is an input to it
     self.client.drain()
     self.log_telemetry()
+    self._log_rtt()
 
     # Model decides when action is completed, so desire input is just a pulse triggered on rising edge.
     # Under whichever name the loop keyed it: stock modeld's desire_pulse, or a modeld_v2 bundle's own

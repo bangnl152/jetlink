@@ -58,6 +58,10 @@ StopFn = Callable[[], bool]
 # set, from what infer_end returns. The server keeps the hidden state, so ask for
 # it on those runs, or the log would carry zeros where it goes.
 RAW_PRED_ENV = 'SEND_RAW_PRED'
+# a frame answered this late logs where its time went (_note_rtt)
+STALL_LOG = 0.25
+# round trips kept between rtt_stats() calls: 10 s at 20 Hz, twice over
+RTTS_KEPT = 400
 
 
 class Sent(NamedTuple):
@@ -104,6 +108,9 @@ class JetlinkClient:
     # the newest model output read off the link, whichever call read it: what
     # a frame whose own reply is late publishes again (JetlinkModelState.end)
     self.last_output: np.ndarray | None = None
+    # the frame_id last_output answers: a held frame's plan is this many
+    # frames behind the frame it stands in for (JetlinkModelState.end)
+    self.last_frame_id: int | None = None
     # frames sent and not yet answered, oldest first. More than one after a
     # reply a frame gave up on (infer_end with hold)
     self._in_flight: deque[Sent] = deque()
@@ -112,6 +119,10 @@ class JetlinkClient:
     # frames the server never answered this session, for the log: a lost
     # datagram is one, and to the caller a held frame like any late reply
     self.frames_lost = 0
+    # frames not sent because max_in_flight were unanswered, and answered
+    # frames' (round trip, server total) in s since the last rtt_stats()
+    self.frames_skipped = 0
+    self._rtts: list[tuple[float, float]] = []
     # take a server's offer of frame datagrams (_take_datagrams); False keeps frames on the stream, for A/B runs
     self.allow_datagrams = True
     # does the server take frames in parts (FRAME_PART), by its hello
@@ -265,6 +276,7 @@ class JetlinkClient:
     # its last output is nothing the new model may publish
     self._in_flight.clear()
     self.last_output = None
+    self.last_frame_id = None
     self.frames_lost = 0
     self.t.send_json(P.Msg.HELLO_REQ, seq, {'client': client})
     resp = json.loads(bytes(self._expect(P.Msg.HELLO_RESP, seq, timeout).payload))
@@ -523,6 +535,13 @@ class JetlinkClient:
     if self.waiting_for() > self.deadline:
       self.dead = True
       raise LinkError(f"no answer to {len(self._in_flight)} frames in {self.deadline:.1f}s; link abandoned")
+    if skip_if_busy and not preloaded:
+      limit = getattr(self.t, 'max_in_flight', 0)
+      if limit and len(self._in_flight) >= limit:
+        # the host is behind: a fresh frame later beats one queued behind
+        # the others now, and the image is not even encoded
+        self.frames_skipped += 1
+        return None
     packed = _as_bytes(packed, self.spec.packed_nbytes, 'packed')
     flags = ((P.Flag.RESET_QUEUES if reset else 0) | (P.Flag.WANT_STATE if want_state else 0)
              | (P.Flag.WANT_HIDDEN if self.want_hidden else 0))
@@ -636,12 +655,13 @@ class JetlinkClient:
     if not self._in_flight:
       self.dead = True
       raise LinkError(f'inference response seq {msg.seq} answers no frame sent')
-    _, frame_id, flags, _ = self._in_flight.popleft()
+    _, frame_id, flags, sent_at = self._in_flight.popleft()
     if msg.payload.nbytes < P.INFER_RESP_SIZE:
       self.dead = True
       raise LinkError('inference response is missing its header')
     fid, status, gpu_us, queue_us, total_us = P.unpack_infer_resp(msg.payload)
     self.last_timings = (gpu_us, queue_us, total_us)
+    self._note_rtt(frame_id, time.monotonic() - sent_at, total_us / 1e6)
     if status == P.Status.NOT_FINITE and fid == frame_id:
       # the server's session goes on, keeping nothing of the frame
       # (Session.infer), so the link stays and last_output is the one before
@@ -675,7 +695,35 @@ class JetlinkClient:
                   receive['prepare'] * 1e3, receive['read_wait'] * 1e3, receive['handoff'] * 1e3,
                   gpu_us / 1e3, queue_us / 1e3, total_us / 1e3)
     self.last_output = _whole_output(self.spec, np.frombuffer(msg.payload, np.float32, n, P.INFER_RESP_SIZE), whole)
+    self.last_frame_id = frame_id
     return self.last_output
+
+  def _note_rtt(self, frame_id: int, rtt: float, server: float) -> None:
+    """A frame's round trip, for rtt_stats, and one answered past STALL_LOG
+    to the log with where its time went."""
+    if len(self._rtts) < RTTS_KEPT:
+      self._rtts.append((rtt, server))
+    if rtt > STALL_LOG:
+      log.warning('frame %d answered after %.0f ms: server %.0f ms, link %.0f ms (%d more in flight)',
+                  frame_id, rtt * 1e3, server * 1e3, (rtt - server) * 1e3, len(self._in_flight))
+
+  def rtt_stats(self) -> dict:
+    """The frames answered since the last call: round trip, the server's own
+    time and the link's (the rest), in ms, with the frames skipped
+    (max_in_flight) and lost; the window starts over. {} when nothing
+    happened."""
+    rtts, self._rtts = self._rtts, []
+    skipped, self.frames_skipped = self.frames_skipped, 0
+    if not rtts:
+      return {'n': 0, 'skipped': skipped} if skipped else {}
+    a = np.array(rtts) * 1e3
+    link = a[:, 0] - a[:, 1]
+
+    def pct(x, q):
+      return round(float(np.percentile(x, q)), 1)
+    return {'n': len(a), 'rtt_p50': pct(a[:, 0], 50), 'rtt_p90': pct(a[:, 0], 90), 'rtt_p99': pct(a[:, 0], 99),
+            'rtt_max': round(float(a[:, 0].max()), 1), 'server_p50': pct(a[:, 1], 50), 'server_p90': pct(a[:, 1], 90),
+            'link_p50': pct(link, 50), 'link_p90': pct(link, 90), 'skipped': skipped, 'lost': self.frames_lost}
 
   def infer(self, warped: np.ndarray, packed: np.ndarray, frame_id: int = 0,
             reset: bool = False, deadline: float | None = None,

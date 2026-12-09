@@ -472,6 +472,19 @@ class TestTelemetry(ModelStateTest):
     client.t.send_totals['messages'] += 1
     self.assertEqual(sends[0]['totals']['messages'], 100)
 
+  def test_the_codec_and_the_round_trips_go_to_the_log(self):
+    client = FakeClient()
+    client.last_state = {'gpu_temp': 51.0}
+    client.t.last_send = {'submit_ms': 3.0}
+    client.t.send_totals = {'messages': 1}
+    client.codec_stats = lambda: {'codec': 'zstd-hdelta', 'codec_ratio': 2.5}
+    client.rtt_stats = lambda: {'n': 20, 'rtt_p50': 41.0}
+    with mock.patch.object(model_state, 'RTT_LOG_PERIOD', 0.0):
+      self.run_frames(STATEFUL, n=2, client=client)
+    sends = [fields for name, fields in self.events if name == 'jetlinkSend']
+    self.assertEqual(sends[0]['codec_ratio'], 2.5)
+    self.assertTrue(self.log.has('jetlink: rtt n=20 rtt_p50=41.0 codec=zstd-hdelta codec_ratio=2.5'))
+
   def test_nothing_back_yet_is_nothing_logged(self):
     self.run_frames(STATEFUL, n=4)
     self.assertEqual(self.events, [])

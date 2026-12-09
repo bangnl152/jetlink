@@ -433,3 +433,49 @@ class FramesCompressed(FramesInFlight):
     self.assertFalse(P.unpack_infer_req(msg.payload)[1] & P.Flag.COMPRESSED)
     self.assertEqual(bytes(msg.payload)[P.INFER_REQ_SIZE:], warped.tobytes() + packed.tobytes())
     self.assertEqual(self.client.codec_stats(), {})
+
+
+class SkipWhenBehind(FramesInFlight):
+  """Over Wi-Fi or a LAN a frame the comma can do without is not queued
+  behind two unanswered ones (TcpTransport.max_in_flight): it is held, not
+  encoded or sent, and counted."""
+
+  def hold(self, frame_id: int):
+    spec = self.client.spec
+    return self.client.infer_begin(bytes(spec.warped_nbytes), bytes(spec.packed_nbytes), frame_id=frame_id,
+                                   skip_if_busy=True)
+
+  def test_a_third_frame_behind_two_unanswered_is_skipped(self):
+    self.assertEqual(self.client.t.max_in_flight, 2)
+    t = threading.Thread(target=lambda: [self.peer.recv(timeout=2.0) for _ in range(2)], daemon=True)
+    t.start()
+    self.assertIsNotNone(self.hold(1))
+    self.assertIsNotNone(self.hold(2))
+    t.join(2.0)
+    self.assertIsNone(self.hold(3))
+    self.assertEqual(self.client.frames_skipped, 1)
+    with self.assertRaises(LinkError):
+      self.peer.recv(timeout=0.1)   # nothing more on the stream
+
+  def test_a_frame_that_cannot_be_held_is_never_skipped(self):
+    t = self.answering(3)
+    for i in (1, 2, 3):
+      self.assertIsNotNone(self.send(i))
+    t.join(2.0)
+
+  def test_the_cable_has_no_such_limit(self):
+    with mock.patch.object(TcpTransport, 'on_the_cable', return_value=True):
+      self.client.t._cable = None
+      self.assertEqual(self.client.t.max_in_flight, 0)
+
+  def test_the_round_trip_line_splits_server_and_link_and_starts_over(self):
+    t = self.answering(2)
+    for i in (1, 2):
+      self.client.infer_end(self.send(i))
+    t.join(2.0)
+    self.assertEqual(self.client.last_frame_id, 2)
+    stats = self.client.rtt_stats()
+    self.assertEqual(stats['n'], 2)
+    self.assertEqual(stats['skipped'], 0)
+    self.assertIn('link_p90', stats)
+    self.assertEqual(self.client.rtt_stats(), {})
