@@ -384,12 +384,18 @@ class JetlinkModelState:
       # output to hold in its place, as for a frame sent whole there.
       self.ahead.plan(self._transforms, self._frame_id + 1)
 
-  def end(self, after_enqueue: Callable[[], None] | None = None) -> dict[str, np.ndarray]:
+  def end(self, after_enqueue: Callable[[], None] | None = None, unused: bool = False) -> dict[str, np.ndarray] | None:
     """The sent frame's output, as modeld blocks on a chestnut's, but not past
     HOLD_FRAME once there is an output to publish again: a frame that long
     is a dropped camera frame. Only a stall past the client's deadline, or an
     output that is not finite, raises, into the joining state's demotion to
-    the small model."""
+    the small model.
+
+    `unused` is a frame run behind the small model, whose output nobody
+    publishes (joining's shadow): it never waits past HOLD_FRAME either, not
+    even with no output yet (the first after a join), and gives None when it
+    has none. Waiting out the round trip after the small model's own frame
+    dropped a camera frame on every attempt."""
     frame, self._frame = self._frame, None
     # publish health while the Jetson works
     if after_enqueue is not None:
@@ -398,8 +404,14 @@ class JetlinkModelState:
     if frame.seq is None:
       model_output = None   # not sent (see send): held
     else:
+      if self._can_hold:
+        hold = self._hold_left(frame)
+      elif unused and HOLD_FRAME:
+        hold = max(0.0, self._hold_left(frame))
+      else:
+        hold = None
       try:
-        model_output = self.client.infer_end(frame.seq, hold=self._hold_left(frame) if self._can_hold else None)
+        model_output = self.client.infer_end(frame.seq, hold=hold)
       except NotFinite:
         # answered, so the leave's summary counts it
         self.trips.record(time.perf_counter() - frame.t0, self.client.last_timings[2])
@@ -408,6 +420,9 @@ class JetlinkModelState:
     held = self.held = model_output is None
     self.behind = self._note_hold(held, self._plan_age(held))
     self.trips.record(t4 - frame.t0, self.client.last_timings[2])
+    if held and self.client.last_output is None:
+      # unused, and nothing back yet: its reply is read by the next frame's drain
+      return None
     if self.ahead is not None and not held:
       # by what became of the frame (used ahead, replaced, whole), for the early warp's report
       self.ahead.timed(self.client.last_timings[2], int((t4 - frame.t0) * 1e9))

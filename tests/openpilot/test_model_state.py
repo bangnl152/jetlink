@@ -754,3 +754,31 @@ class TestWifiRules(ModelStateTest):
     for _ in range(n):
       self.frames(state, 1)
     self.assertEqual(state.behind, f'held {model_state.HOLDS_IN_A_ROW} frames in a row')
+
+
+class TestUnused(ModelStateTest):
+  """A frame run behind the small model (joining's shadow) never waits past
+  the hold, not even the first, and gives None when it has nothing."""
+
+  def test_an_unused_frame_never_waits_past_the_hold_even_first(self):
+    client = FakeClient()
+    client.late = {1}
+    state = self.make(spec_for(STATEFUL), client)
+    bufs = {k: SimpleNamespace(data=np.zeros(8, np.uint8)) for k in ('img', 'big_img')}
+    inputs = {'desire_pulse': np.zeros(8, np.float32), 'traffic_convention': np.array([1, 0], np.float32),
+              'action_t': np.array([0.1, 0.2], np.float32)}
+    tfm = {'img': np.eye(3), 'big_img': np.eye(3)}
+    state.prepare(bufs, tfm, inputs)
+    state.send()
+    self.assertIsNone(state.end(None, unused=True), 'nothing back and nothing to hold')
+    self.assertIsNotNone(client.holds[0], 'it held rather than waited')
+    self.assertGreaterEqual(client.holds[0], 0.0)
+    state.prepare(bufs, tfm, inputs)
+    state.send()
+    self.assertIsNotNone(state.end(None, unused=True), "the next frame's drain read the first's reply")
+
+  def test_a_used_first_frame_still_waits(self):
+    client = FakeClient()
+    state = self.make(spec_for(STATEFUL), client)
+    self.frames(state, 1)
+    self.assertEqual(client.holds, [None])

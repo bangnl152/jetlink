@@ -75,6 +75,38 @@ QUICK_RETRIES = 3
 # off the large model for minutes (10, 20, 40, 60, 60 s after runs of half a
 # minute); a lost link and a join that fails back off as before
 LAG_REJOIN_DELAY_MAX = 5.0
+# Over Wi-Fi, a link that is ready while openpilot or MADS is in control
+# joins behind the small model, which keeps driving: the large model runs the
+# same frames, its output unused, through its proof (HoldRules.proving), and
+# takes over on a frame after it with the wheel near straight and both models
+# asking for the same curvature. Without it a phone that handed back for lag
+# came back only when the driver disengaged and engaged again. The swap the
+# other way, a hand-back, has always happened under control; this one comes
+# after a proof on live frames, not on the first frame of a reset history.
+# It needs modeld to write v_ego and steer_deg before every run(); without
+# them a ready link waits for a window, as on USB.
+# - the wheel is straight within SHADOW_STRAIGHT_DEG below the rules'
+#   slow_speed, SHADOW_STRAIGHT_DEG_FAST above it
+# - the models agree for SHADOW_AGREE_FRAMES frames in a row, within
+#   SHADOW_AGREE_ACCEL of lateral acceleration at the car's speed (floored at
+#   SHADOW_AGREE_MIN_SPEED, so a crawl still has to agree)
+SHADOW_STRAIGHT_DEG = 10.0
+SHADOW_STRAIGHT_DEG_FAST = 4.0
+SHADOW_AGREE_ACCEL = 0.3
+SHADOW_AGREE_MIN_SPEED = 5.0
+SHADOW_AGREE_FRAMES = 3
+# the plan point and column of the yaw rate read for a model that gives
+# neither action nor desired_curvature: 0.31 s ahead (T_IDXS = 10 * (i / 32)
+# ** 2), Plan.ORIENTATION_RATE z
+PLAN_YAW_RATE_IDX = 5
+PLAN_YAW_RATE_COL = 14
+# frames after the proof the shadow may wait for the wheel and the models
+# before it lets go and tries again later: each costs the comma a warp and a send
+SHADOW_WAIT_FRAMES = 200
+# a shadow frame slower than this logs where its time went, at most
+# SHADOW_SLOW_LOGS times a modeld start: such a frame drops a camera frame
+SHADOW_SLOW_FRAME = 0.05
+SHADOW_SLOW_LOGS = 60
 # how often a link that is ready but has nowhere to land gets checked, and
 # how long the check may take; both off the frame loop
 KEEPALIVE_PERIOD = 10.0
@@ -211,6 +243,16 @@ class JoiningModelState:
     # the car's speed (m/s), as modeld writes it before every run(); None
     # until then, which a large model reads as its strict hold limits
     self._v_ego: float | None = None
+    # the steering wheel's angle (deg), as modeld writes it before every
+    # run(); None until then, which is never straight
+    self._steer_deg: float | None = None
+    # over Wi-Fi, a large model proving itself behind the small one while in
+    # control (SHADOW_STRAIGHT_DEG), the frames it has run, the frames in a
+    # row both models have agreed, and the slow frames logged
+    self._shadow = None
+    self._shadow_frames = 0
+    self._shadow_agree = 0
+    self._shadow_slow_logs = 0
     self._stop = threading.Event()
 
     # whether the large model has produced a frame; a first inference that
@@ -338,6 +380,18 @@ class JoiningModelState:
     self._v_ego = value
     if self._active is not self._small:
       self._active.v_ego = value
+    if self._shadow is not None:
+      self._shadow.v_ego = value
+
+  @property
+  def steer_deg(self) -> float | None:
+    return self._steer_deg
+
+  @steer_deg.setter
+  def steer_deg(self, value):
+    # optional, carState.steeringAngleDeg, before every run(): a large model
+    # behind the small one takes over only with the wheel near straight
+    self._steer_deg = value
 
   def __getattr__(self, name):
     # Only for names this class does not define, so a read that a comma or
@@ -365,6 +419,8 @@ class JoiningModelState:
                         "the small model drives from this one", self._frame_drop_ratio * 100)
       self._demote(BEHIND)
     self._maybe_swap()
+    if self._shadow is not None:
+      return self._run_shadow(bufs, transforms, inputs, after_enqueue)
     if self._active is self._small:
       self._small_frames += 1
       return self._small.run(bufs, transforms, inputs, after_enqueue)
@@ -419,7 +475,10 @@ class JoiningModelState:
     Its first frame resets the host's history. A build that fails is backed
     off like a demote, or one that fails the same way every time is a connect
     and a build per second for the drive."""
-    if self._joined is None or self._in_control or self._small_frames < SMALL_WARMUP_FRAMES:
+    if self._joined is None or self._shadow is not None or self._small_frames < SMALL_WARMUP_FRAMES:
+      return
+    shadow = self._in_control
+    if shadow and not self._may_shadow():
       return
     with self._lock:
       joined, self._joined = self._joined, None
@@ -440,11 +499,114 @@ class JoiningModelState:
         self._retired = (client, NOT_UP)
       self._back_off()
       return
+    if shadow:
+      self._shadow = big
+      self._shadow_frames = 0
+      self._shadow_agree = 0
+      self._log.warning("jetlink: in control at %.0f km/h, the large model proves itself behind the small one",
+                        self._v_ego * 3.6)
+      return
+    self._swap_in(big)
+
+  def _swap_in(self, big) -> None:
+    """The large model drives from this frame."""
     self._big = big
     self._joined_at = time.monotonic()
     # no wake: the record says the swap with the first answer, which wakes it
     self._handovers += 1
     self._active = big
+
+  # -- behind the small model, over Wi-Fi ---------------------------------------
+
+  def _may_shadow(self) -> bool:
+    """May a ready link join behind the small model now? Over Wi-Fi, with
+    the speed and the wheel written by modeld, and modeld keeping up."""
+    return (self._over_wifi and self._v_ego is not None and self._steer_deg is not None
+            and self._frame_drop_ratio <= DROP_LIMIT / 2)
+
+  def _run_shadow(self, bufs, transforms, inputs, after_enqueue):
+    """One frame with the small model driving and the large model behind
+    it on the same frame: sent first, so the host works while the small model
+    runs, and collected after without waiting past the hold. Its output is
+    not published. After its proof it takes over on a frame with the wheel
+    near straight and both models agreeing on curvature. A frame that fails
+    the proof, a lost link, an unknown speed or modeld falling behind lets it
+    go, and the small model drives on as if nothing happened."""
+    big = self._shadow
+    if not self._in_control:
+      # nothing to drive for any more: the ordinary swap, the proof carried on
+      self._take_over(big, 'with nothing in control')
+      return self._run_big(bufs, transforms, inputs, after_enqueue)
+    self._small_frames += 1
+    if self._v_ego is None or self._frame_drop_ratio > DROP_LIMIT:
+      self._let_shadow_go(BEHIND, f'the speed is unknown or modeld is behind '
+                                  f'(drop ratio {self._frame_drop_ratio * 100:.2f} %)')
+      return self._small.run(bufs, transforms, inputs, after_enqueue)
+    t0 = time.monotonic()
+    try:
+      big.prepare(bufs, transforms, inputs)
+      t1 = time.monotonic()
+      big.send(False)
+    except Exception:
+      self._log.exception("jetlink: the large model failed behind the small one")
+      self._let_shadow_go(LOST, 'its link failed')
+      return self._small.run(bufs, transforms, inputs, after_enqueue)
+    t2 = time.monotonic()
+    result = self._small.run(bufs, transforms, inputs, after_enqueue)
+    t3 = time.monotonic()
+    try:
+      big_out = big.end(None, unused=True)
+    except Exception as e:
+      self._log.exception("jetlink: the large model failed behind the small one")
+      self._let_shadow_go(BAD_OUTPUT if isinstance(e, P.NotFinite) else LOST, 'its link failed')
+      return result
+    t4 = time.monotonic()
+    if t4 - t0 > SHADOW_SLOW_FRAME and self._shadow_slow_logs < SHADOW_SLOW_LOGS:
+      self._shadow_slow_logs += 1
+      self._log.warning("jetlink: shadow frame %d took %.0f ms: prepare %.0f, send %.0f, small model %.0f, "
+                        "large model's answer %.0f; drop ratio %.2f %%", self._shadow_frames + 1, (t4 - t0) * 1e3,
+                        (t1 - t0) * 1e3, (t2 - t1) * 1e3, (t3 - t2) * 1e3, (t4 - t3) * 1e3,
+                        self._frame_drop_ratio * 100)
+    if big.behind:
+      self._let_shadow_go(BEHIND, big.behind)
+      return result
+    self._shadow_frames += 1
+    v = self._v_ego
+    gap = curvature_gap_accel(result, big_out, v)
+    self._shadow_agree = self._shadow_agree + 1 if gap is not None and gap < SHADOW_AGREE_ACCEL else 0
+    rules = getattr(big, 'rules', None) or model_state.strict()
+    if self._shadow_frames >= rules.proving:
+      steer = self._steer_deg
+      straight = SHADOW_STRAIGHT_DEG if v < rules.slow_speed else SHADOW_STRAIGHT_DEG_FAST
+      if steer is not None and abs(steer) < straight and self._shadow_agree >= SHADOW_AGREE_FRAMES:
+        self._take_over(big, f'in control at {v * 3.6:.0f} km/h, wheel at {steer:.0f} deg, '
+                             f'models {gap:.2f} m/s^2 apart')
+      elif self._shadow_frames > rules.proving + SHADOW_WAIT_FRAMES:
+        self._let_shadow_go(BEHIND, 'the wheel was not straight with the models agreeing in time')
+    return result
+
+  def _take_over(self, big, how: str) -> None:
+    """The large model behind the small one drives from the next frame, its
+    proof done; its first frame driving announces it, as after a swap."""
+    self._shadow = None
+    self._swap_in(big)
+    self._log.warning("jetlink: large model takes over %s, after %d frames behind the small model",
+                      how, self._shadow_frames)
+
+  def _let_shadow_go(self, why: str, detail: str) -> None:
+    """The large model behind the small one is retired, as a hand-back
+    retires one, and backed off as one is; the small model has driven all
+    along, so nothing else changes."""
+    big, self._shadow = self._shadow, None
+    if why in LAGS:
+      self._lags += 1
+    else:
+      self._drops += 1
+    with self._lock:
+      self._retired = (big, why)
+    self._log.warning("jetlink: the large model behind the small one let go after %d frames: %s",
+                      self._shadow_frames, detail)
+    self._back_off(lag=why in LAGS)
 
   def _demote(self, why: str) -> None:
     """Back to the small model, from a reset history. On the frame thread, so
@@ -764,12 +926,14 @@ class JoiningModelState:
       if first:
         self._say_leaving(joined[0], P.LEAVE_STOPPED)
       joined[0].close()
-    big, self._big = self._big, None
-    close = getattr(big, 'close', None)
-    if close is not None:
-      if first:
-        self._leave(big, P.LEAVE_STOPPED)
-      close()
+    for attr in ('_big', '_shadow'):
+      big = getattr(self, attr)
+      setattr(self, attr, None)
+      close = getattr(big, 'close', None)
+      if close is not None:
+        if first:
+          self._leave(big, P.LEAVE_STOPPED)
+        close()
 
 
 def _ahead(cameras, client, warp, model_size: tuple[int, int], log):
@@ -855,3 +1019,31 @@ def join(parts, cam_w: int, cam_h: int, small) -> JoiningModelState:
   return JoiningModelState(small, connect, build, prepare, reset_small=lambda: ready['reset_small'](),
                            progress=parts.progress, log=parts.log, in_control=op.in_control,
                            name=parts.models.name_for, over_wifi=link.dial is not None)
+
+
+def model_curvature(output, v_ego: float) -> float | None:
+  """The curvature (1/m) a model's parsed output asks for, as modeld reads
+  it: action, else desired_curvature, else the plan's yaw rate over the speed
+  (an estimate, good enough to compare two models). None if it has none."""
+  if not isinstance(output, dict):
+    return None
+  try:
+    if output.get('action') is not None:
+      return float(output['action'][0, 0]) / max(1.0, v_ego) ** 2
+    if output.get('desired_curvature') is not None:
+      return float(output['desired_curvature'][0, 0])
+    if output.get('plan') is not None:
+      return float(output['plan'][0, PLAN_YAW_RATE_IDX, PLAN_YAW_RATE_COL]) / max(1.0, v_ego)
+  except (IndexError, KeyError, TypeError, ValueError):
+    return None
+  return None
+
+
+def curvature_gap_accel(small_out, big_out, v_ego: float) -> float | None:
+  """How far apart two outputs' curvatures are, as lateral acceleration
+  (m/s^2) at the car's speed, floored at SHADOW_AGREE_MIN_SPEED. None if
+  either has no curvature."""
+  a, b = model_curvature(small_out, v_ego), model_curvature(big_out, v_ego)
+  if a is None or b is None:
+    return None
+  return abs(a - b) * max(v_ego, SHADOW_AGREE_MIN_SPEED) ** 2

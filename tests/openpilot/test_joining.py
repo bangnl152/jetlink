@@ -1603,3 +1603,224 @@ class AnyForkTest(OpenpilotTest):
 
 if __name__ == '__main__':
   unittest.main()
+
+
+class FakeSplitModel(FakeModel):
+  """A large model with model_state's split frame: prepare, send, end."""
+
+  def __init__(self, *args, **kwargs):
+    super().__init__(*args, **kwargs)
+    self.order = []
+    self.late = set()     # shadow frames (1-based) whose end says it is behind
+    self.fail_at = None
+    self.ended = 0
+    self.v_ego = None
+    self.rules = model_state.WIFI
+    self.curvature = 0.001   # what its output asks for (1/m)
+
+  def prepare(self, bufs, transforms, inputs):
+    self.order.append('prepare')
+
+  def send(self, want_telemetry=False):
+    self.order.append('send')
+    if self.fail_at is not None and self.ended + 1 >= self.fail_at:
+      raise ConnectionError('link gone')
+
+  def end(self, after_enqueue=None, unused=False):
+    self.order.append('end')
+    self.ended += 1
+    self.behind = f'held frame {self.ended} of the first {self.rules.proving}' if self.ended in self.late else None
+    return {'from': self.name, 'desired_curvature': np.array([[self.curvature]])}
+
+
+PROOF = model_state.WIFI.proving
+
+
+class ShadowTest(JoiningBase):
+  """Over Wi-Fi a ready link while in control proves the large model behind
+  the small one, which keeps driving, and takes over near straight with both
+  models agreeing on curvature."""
+
+  def setUp(self):
+    super().setUp()
+    self.big = FakeSplitModel('big', chestnut=True, client=object())
+    small_run = self.small.run
+    self.small_curvature = 0.001
+
+    def run(*a, **k):
+      self.big.order.append('small')
+      return dict(small_run(*a, **k), desired_curvature=np.array([[self.small_curvature]]))
+    self.small.run = run
+    self.s = self._make(self.small, self._connect, self._build, over_wifi=True)
+    self.addCleanup(self._close, self.s)
+    self.s.in_control = True
+    self.s.v_ego = 30 / 3.6
+    self.s.steer_deg = 2.0
+    self._wait_joined(self.s)
+
+  def frame(self, enqueued=None):
+    return self.s.run({}, {}, {}, enqueued)['from']
+
+  def test_the_small_model_drives_through_the_proof_then_the_large_takes_over(self):
+    for _ in range(PROOF):
+      self.assertEqual(self.frame(), 'small')
+    self.assertIsNone(self.s._shadow, 'took over after its proof')
+    self.assertIs(self.s._active, self.big)
+    self.assertEqual(self.big.ended, PROOF)
+    # sent before the small model runs, collected after it
+    self.assertEqual(self.big.order[:4], ['prepare', 'send', 'small', 'end'])
+    self.assertTrue(self.log.has('takes over in control at 30 km/h'))
+    self.assertEqual(self.frame(), 'big')
+    self.assertTrue(self.s.chestnut)
+    self.assertEqual(self.s.handovers, 1)
+
+  def test_health_goes_out_with_the_small_models_frame(self):
+    enqueued = mock.Mock()
+    self.frame(enqueued)
+    enqueued.assert_called_once()
+
+  def test_the_speed_reaches_the_model_behind(self):
+    self.frame()
+    self.s.v_ego = 15.0
+    self.assertEqual(self.big.v_ego, 15.0)
+
+  def test_it_waits_for_a_straight_wheel(self):
+    self.s.steer_deg = 45.0
+    for _ in range(PROOF + 5):
+      self.assertEqual(self.frame(), 'small')
+    self.assertIsNotNone(self.s._shadow)
+    self.s.steer_deg = -3.0
+    self.frame()
+    self.assertIs(self.s._active, self.big)
+
+  def test_a_wheel_never_straight_lets_it_go(self):
+    self.s.steer_deg = 45.0
+    with mock.patch.object(joining, 'SHADOW_WAIT_FRAMES', 5):
+      for _ in range(PROOF + 6):
+        self.assertEqual(self.frame(), 'small')
+    self.assertIsNone(self.s._shadow)
+    self.assertIs(self.s._active, self.small)
+    self.assertEqual((self.s._lags, self.s._drops), (1, 0))
+
+  def test_a_failed_proof_lets_it_go_quietly_and_backs_off_as_lag(self):
+    self.big.late = {20}
+    for _ in range(20):
+      self.assertEqual(self.frame(), 'small')
+    self.assertIsNone(self.s._shadow)
+    self.assertIs(self.s._active, self.small)
+    self.assertEqual((self.s._lags, self.s._drops), (1, 0))
+    self.assertLessEqual(self.s._rejoin_at - joining.time.monotonic(), joining.LAG_REJOIN_DELAY_MAX)
+    self.assertEqual(self.s.handovers, 0, 'the small model drove all along')
+    self.assertTrue(wait_for(lambda: self.s._retired is None), 'the join thread said goodbye')
+
+  def test_a_lost_link_lets_it_go_and_the_frame_is_still_the_small_models(self):
+    self.big.fail_at = 3
+    for _ in range(3):
+      self.assertEqual(self.frame(), 'small')
+    self.assertIsNone(self.s._shadow)
+    self.assertEqual((self.s._lags, self.s._drops), (0, 1))
+
+  def test_a_slow_shadow_frame_says_where_its_time_went_a_limited_number_of_times(self):
+    with mock.patch.object(joining, 'SHADOW_SLOW_FRAME', -1.0), mock.patch.object(joining, 'SHADOW_SLOW_LOGS', 2):
+      for _ in range(4):
+        self.frame()
+    slow = [line for line in self.log.lines('warning') if 'shadow frame' in line]
+    self.assertEqual(len(slow), 2)
+    self.assertIn('small model', slow[0])
+
+  def test_an_unknown_speed_lets_it_go(self):
+    self.frame()
+    self.s.v_ego = None
+    self.assertEqual(self.frame(), 'small')
+    self.assertIsNone(self.s._shadow)
+
+  def test_modeld_falling_behind_lets_it_go(self):
+    self.frame()
+    self.s.frame_drop_ratio = joining.DROP_LIMIT * 2
+    self.assertEqual(self.frame(), 'small')
+    self.assertIsNone(self.s._shadow)
+
+  def test_it_takes_over_fast_with_the_wheel_within_the_fast_limit(self):
+    self.s.v_ego = 90 / 3.6
+    self.s.steer_deg = 6.0
+    for _ in range(PROOF + 3):
+      self.assertEqual(self.frame(), 'small')
+    self.assertIsNotNone(self.s._shadow, '6 deg is not straight at 90 km/h')
+    self.s.steer_deg = 3.0
+    self.frame()
+    self.assertIs(self.s._active, self.big)
+    self.assertTrue(self.log.has('takes over in control at 90 km/h'))
+
+  def test_it_waits_while_the_models_disagree(self):
+    self.s.v_ego = 90 / 3.6
+    self.big.curvature = 0.002   # 0.001/m apart at 25 m/s: 0.63 m/s^2
+    for _ in range(PROOF + 5):
+      self.assertEqual(self.frame(), 'small')
+    self.assertIsNotNone(self.s._shadow)
+    self.big.curvature = 0.0012  # 0.13 m/s^2: agree, for SHADOW_AGREE_FRAMES in a row
+    for _ in range(joining.SHADOW_AGREE_FRAMES - 1):
+      self.frame()
+      self.assertIsNotNone(self.s._shadow)
+    self.frame()
+    self.assertIs(self.s._active, self.big)
+
+  def test_one_agreeing_frame_is_not_enough(self):
+    for i in range(PROOF + 10):
+      self.big.curvature = 0.001 if i % 2 else 0.05
+      self.frame()
+    self.assertIsNotNone(self.s._shadow)
+
+  def test_an_output_without_curvature_never_takes_over(self):
+    self.big.end = lambda after_enqueue=None, unused=False: (setattr(self.big, 'behind', None), {'from': 'big'})[1]
+    with mock.patch.object(joining, 'SHADOW_WAIT_FRAMES', 5):
+      for _ in range(PROOF + 6):
+        self.frame()
+    self.assertIsNone(self.s._shadow)
+    self.assertIs(self.s._active, self.small)
+
+  def test_disengaging_during_the_proof_swaps_it_in(self):
+    for _ in range(5):
+      self.frame()
+    self.s.in_control = False
+    self.assertEqual(self.frame(), 'big')
+    self.assertIs(self.s._active, self.big)
+
+  def test_a_close_lets_the_model_behind_go(self):
+    self.frame()
+    self.s.close()
+    self.assertTrue(self.big.closed)
+    self.assertIsNone(self.s._shadow)
+
+
+class ShadowWindowTest(JoiningBase):
+  """No shadow without Wi-Fi, a speed or a wheel angle: the swap waits for
+  the window, as it always has."""
+
+  def ready(self, over_wifi=True, v_ego=10.0, steer_deg=0.0):
+    s = self._make(self.small, self._connect, self._build, over_wifi=over_wifi)
+    self.addCleanup(self._close, s)
+    s.in_control = True
+    s.v_ego, s.steer_deg = v_ego, steer_deg
+    self._wait_joined(s)
+    self.assertEqual(s.run({}, {}, {}), {'from': 'small'})
+    return s
+
+  def test_none_on_usb_or_without_what_modeld_writes(self):
+    for kwargs in ({'over_wifi': False}, {'v_ego': None}, {'steer_deg': None}):
+      with self.subTest(**kwargs):
+        s = self.ready(**kwargs)
+        self.assertIsNone(s._shadow)
+        self.assertIsNotNone(s._joined)
+
+  def test_the_curvature_of_each_output_kind(self):
+    plan = np.zeros((1, 33, 15))
+    plan[0, joining.PLAN_YAW_RATE_IDX, joining.PLAN_YAW_RATE_COL] = 0.2
+    self.assertAlmostEqual(joining.model_curvature({'action': np.array([[40.0, 0.0]])}, 20.0), 0.1)
+    self.assertAlmostEqual(joining.model_curvature({'desired_curvature': np.array([[0.01]])}, 20.0), 0.01)
+    self.assertAlmostEqual(joining.model_curvature({'plan': plan}, 20.0), 0.01)
+    self.assertIsNone(joining.model_curvature({'from': 'small'}, 20.0))
+    self.assertIsNone(joining.model_curvature(None, 20.0))
+    # a crawl still has to agree: the gap is read at SHADOW_AGREE_MIN_SPEED at least
+    gap = joining.curvature_gap_accel({'desired_curvature': np.array([[0.0]])},
+                                      {'desired_curvature': np.array([[0.02]])}, 1.0)
+    self.assertAlmostEqual(gap, 0.02 * joining.SHADOW_AGREE_MIN_SPEED ** 2)
