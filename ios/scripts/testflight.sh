@@ -53,7 +53,7 @@ esac
 BUILD_NUMBER="${JETLINK_BUILD:-$(git -C "$REPO_ROOT" rev-list --count HEAD)}"
 BUNDLE_ID="${JETLINK_BUNDLE_ID:-io.zoompilot.jetlink}"
 # a fork's build, beside the store app, under a name of its own
-DISPLAY_NAME="${JETLINK_DISPLAY_NAME:-Jetlink}"
+DISPLAY_NAME="${JETLINK_DISPLAY_NAME:-Jetlink VN}"
 export ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_PATH
 export JETLINK_BUNDLE_ID="$BUNDLE_ID"
 
