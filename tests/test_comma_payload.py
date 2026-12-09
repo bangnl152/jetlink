@@ -48,8 +48,10 @@ ENTRIES = (
 # the comma's venv has, and the fork's tinygrad, which modeld brings. onnx is
 # only behind spec_from_onnx, a developer tool
 OUTSIDE = set(sys.stdlib_module_names) | {'numpy', 'tinygrad', 'onnx'}
-# the fork's openpilot, which only the base adapter imports, inside its methods
-HOST = {'jetlink.openpilot.stock': {'openpilot'}}
+# the fork's openpilot, which only the base adapter imports, inside its methods;
+# openpilot's zstandard, which the codec imports inside its functions and the
+# client goes without (codec.available)
+HOST = {'jetlink.openpilot.stock': {'openpilot'}, 'jetlink.codec': {'zstandard'}}
 
 MODULE_NAME = re.compile(r'^jetlink(\.\w+)+$')
 

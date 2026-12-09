@@ -17,6 +17,7 @@ from unittest import mock
 
 import numpy as np
 
+from jetlink import codec
 from jetlink import protocol as P
 from jetlink.client import JetlinkClient
 from jetlink.transport.base import LinkError
@@ -379,3 +380,56 @@ class FramesAsDatagrams(FramesInFlight):
     # so the frame goes whole, and a request for it would not be sent after datagrams that never were
     self.request(7)
     self.assertEqual(self.peer.recv(timeout=2.0).msg_type, P.Msg.INFER_REQ)
+
+
+@unittest.skipUnless(codec.available(), 'needs zstandard')
+class FramesCompressed(FramesInFlight):
+  """A server that lists codec.CODEC in its hello gets the warped frame
+  compressed, Flag.COMPRESSED set, and the packed inputs unchanged after it."""
+
+  def greet(self, **offer) -> None:
+    def serve():
+      msg = self.peer.recv(timeout=2.0)
+      self.peer.send_json(P.Msg.HELLO_RESP, msg.seq, {'device': 'test', **offer})
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    self.client.hello(timeout=2.0)
+    t.join(2.0)
+
+  def frame(self):
+    spec = self.client.spec
+    rng = np.random.default_rng(1)
+    # a smooth picture with some noise, as a road is
+    base = np.linspace(0, 200, spec.warped_shape[-1], dtype=np.float32)
+    warped = (base + rng.normal(0, 2, spec.warped_shape)).clip(0, 255).astype(np.uint8)
+    packed = rng.normal(size=spec.packed_nbytes // 4).astype(np.float32)
+    return warped, packed
+
+  def test_an_offer_compresses_the_frame_and_it_decodes_to_the_same_bytes(self):
+    self.greet(frame_codecs=[codec.CODEC])
+    self.assertTrue(self.client.compress)
+    warped, packed = self.frame()
+    self.client.infer_begin(warped, packed, frame_id=3)
+    msg = self.peer.recv(timeout=2.0)
+    frame_id, flags = P.unpack_infer_req(msg.payload)
+    self.assertEqual(frame_id, 3)
+    self.assertTrue(flags & P.Flag.COMPRESSED)
+    body = bytes(msg.payload)[P.INFER_REQ_SIZE:]
+    encoded, tail = body[:-len(packed.tobytes())], body[-len(packed.tobytes()):]
+    self.assertEqual(tail, packed.tobytes())
+    np.testing.assert_array_equal(codec.decode(encoded, self.client.spec.warped_shape), warped)
+    self.assertLess(len(encoded), warped.nbytes)
+    self.assertEqual(self.client.codec_stats()['codec'], codec.CODEC)
+
+  def test_no_offer_or_turned_off_sends_the_frame_as_it_is(self):
+    self.greet()
+    self.assertFalse(self.client.compress)
+    self.client.allow_compression = False
+    self.greet(frame_codecs=[codec.CODEC])
+    self.assertFalse(self.client.compress)
+    warped, packed = self.frame()
+    self.client.infer_begin(warped, packed, frame_id=4)
+    msg = self.peer.recv(timeout=2.0)
+    self.assertFalse(P.unpack_infer_req(msg.payload)[1] & P.Flag.COMPRESSED)
+    self.assertEqual(bytes(msg.payload)[P.INFER_REQ_SIZE:], warped.tobytes() + packed.tobytes())
+    self.assertEqual(self.client.codec_stats(), {})

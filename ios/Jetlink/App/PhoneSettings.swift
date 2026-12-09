@@ -32,6 +32,14 @@ final class PhoneSettings {
   /// the cable, which is all driving needs.
   var listening: Bool { developer && overWiFi }
 
+  /// Compress Frames: the server offers to take each frame's image
+  /// compressed, which a comma that can then does. About 2.5 times fewer
+  /// bytes on the link for 5 ms of the comma's CPU a frame, what holds a big
+  /// model over a hotspot. On unless turned off; plain frames are taken either way.
+  var compressFrames: Bool {
+    didSet { defaults.set(compressFrames, forKey: Keys.compressFrames) }
+  }
+
   /// What runs the model. Automatic until one is chosen by hand.
   var device: Processor {
     didSet { defaults.set(device.rawValue, forKey: Keys.device) }
@@ -76,6 +84,7 @@ final class PhoneSettings {
     self.port = port > 0 && port < 65_536 ? UInt16(port) : 5599
     self.developer = defaults.bool(forKey: Keys.developer)
     self.overWiFi = defaults.bool(forKey: Keys.overWiFi)
+    self.compressFrames = defaults.object(forKey: Keys.compressFrames) as? Bool ?? true
     // A device stored before Automatic existed was chosen by hand, and stays.
     self.device = defaults.string(forKey: Keys.device).flatMap(Processor.init(rawValue:)) ?? .automatic
     self.automaticPicks = defaults.dictionary(forKey: Keys.automaticPicks) as? [String: String] ?? [:]
@@ -95,6 +104,7 @@ final class PhoneSettings {
     static let port = "port"
     static let developer = "developer"
     static let overWiFi = "overWiFi"
+    static let compressFrames = "compressFrames"
     static let device = "device"
     static let automaticPicks = "automaticPicks"
     static let keepGPUAwake = "keepGPUAwake"

@@ -80,6 +80,7 @@ struct SettingsScreen: View {
       .onChange(of: settings.keepGPUAwake) { app.server.restart() }
       .onChange(of: settings.keepCPUWarm) { app.server.restart() }
       .onChange(of: settings.listening) { app.server.restart() }
+      .onChange(of: settings.compressFrames) { app.server.restart() }
       .sensoryFeedback(.success, trigger: settings.developer)
     }
   }
@@ -103,11 +104,12 @@ struct SettingsScreen: View {
       if settings.overWiFi {
         wiFiDetails
       }
+      Toggle("Compress Frames", isOn: $settings.compressFrames)
     } header: {
       Text("Developer")
     } footer: {
       Text(
-        "Lets a comma with Jetlink set to Wi-Fi, and bench tools on a Mac, reach the phone over Wi-Fi. Use Personal Hotspot with Maximize Compatibility off; the comma dials port 5599. Driving over the cable does not need it."
+        "Connect over Wi-Fi lets a comma with Jetlink set to Wi-Fi, and bench tools on a Mac, reach the phone over Wi-Fi. Use Personal Hotspot with Maximize Compatibility off; the comma dials port 5599. Driving over the cable does not need it. Compress Frames has a comma that can send each frame in about 40% of the bytes, for a few milliseconds of its CPU."
       )
     }
   }

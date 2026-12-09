@@ -120,7 +120,8 @@ final class PhoneServer: ServerControlling {
         // The listener is for a comma on Wi-Fi and bench tools; over the cable the phone dials the comma.
         configuration: Server.Configuration(port: settings.port, cacheRoot: root, preload: following == nil, listen: settings.listening, keepPlans: 2),
         backend: OrtBackend(
-          profile: profile, preparer: ONNXPreparer(), keepAlive: settings.keepGPUAwake, keepCPUWarm: settings.keepCPUWarm))
+          profile: profile, preparer: ONNXPreparer(), keepAlive: settings.keepGPUAwake, keepCPUWarm: settings.keepCPUWarm),
+        hooks: ServerHooks(compressedFrames: settings.compressFrames))
       self.embedded = embedded
       consumeTask = Task { [weak self] in
         for await event in embedded.events {
