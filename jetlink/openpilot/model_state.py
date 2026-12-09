@@ -66,6 +66,62 @@ PROVING_FRAMES = 20
 # single slow frame later is the comma's own stall, a warp or a send, which
 # handing back would not fix; only held frames say the host is behind
 SETTLING_FRAMES = 3
+
+
+@dataclass(frozen=True)
+class HoldRules:
+  """When held frames say the large model is behind, for a link whose round
+  trip sits at HOLD_FRAME rather than well under it: a phone over its Wi-Fi
+  hotspot, where about one frame in five came back past it while the model
+  itself ran in 24 ms. The joining model passes WIFI to a large model it
+  dials over the network; None is the module's constants above, unchanged.
+
+  - `settling`, `proving`: as SETTLING_FRAMES and PROVING_FRAMES. A phone
+    over a hotspot answers the first frame after an idle wait in 52-97 ms and
+    the next ones just past HOLD_FRAME while it catches up after the reset;
+    with 3 and 20, every join handed back by frame 26. Joins happen only
+    while nothing is in control, so a longer warm-up is a plan nobody drives
+    on, and the 15 strict frames after it still prove the host.
+  - `proving_allowed`, `proving_in_a_row`: held frames the proof past
+    `settling` may make, all told and running. With a fifth of frames held,
+    a proof that allowed none passed about 3 % of the time.
+  - below `slow_speed` (m/s, as modeld writes v_ego) `in_a_row_slow` and
+    `allowed_slow` stand in for HOLDS_IN_A_ROW and HOLDS_ALLOWED: a plan 0.6 s
+    old moves the car 10 m at 60 km/h, and the 10 s plan dwarfs it. An
+    unknown speed is the strict limit.
+  - `one_late_is_on_time`: a held frame whose plan is one frame old (the
+    previous frame's reply, read late) is not a hold. Over a hotspot more
+    than half the frames come back that way, the round trip at 38-41 ms
+    against the 36-38 ms left of HOLD_FRAME after the warp and the send.
+    Such a plan was 0.006 m/s^2 of lateral acceleration from the frame's own
+    answer at the median and 0.22 at the 99th percentile below 60 km/h, 0.06
+    above; a plan two or more frames old, or one whose age is unknown,
+    counts as before.
+  """
+  settling: int
+  proving: int
+  proving_allowed: int
+  proving_in_a_row: int
+  in_a_row: int
+  allowed: int
+  slow_speed: float
+  in_a_row_slow: int
+  allowed_slow: int
+  one_late_is_on_time: bool
+
+
+WIFI = HoldRules(settling=40, proving=55, proving_allowed=3, proving_in_a_row=3, in_a_row=HOLDS_IN_A_ROW,
+                 allowed=HOLDS_ALLOWED, slow_speed=60 / 3.6, in_a_row_slow=12, allowed_slow=100,
+                 one_late_is_on_time=True)
+
+
+def strict() -> HoldRules:
+  """The module's constants as HoldRules, read now (tests patch them)."""
+  return HoldRules(settling=SETTLING_FRAMES, proving=PROVING_FRAMES, proving_allowed=0, proving_in_a_row=1,
+                   in_a_row=HOLDS_IN_A_ROW, allowed=HOLDS_ALLOWED, slow_speed=0.0, in_a_row_slow=HOLDS_IN_A_ROW,
+                   allowed_slow=HOLDS_ALLOWED, one_late_is_on_time=False)
+
+
 # frames between asks for the server's telemetry, which rides on the response:
 # every second one, as modeld sent a chestnut's state (20 Hz over 10 Hz)
 TELEMETRY_EVERY = 2
@@ -142,8 +198,10 @@ class JetlinkModelState:
 
   prev_desire: np.ndarray  # for tracking the rising edge of the pulse
 
-  def __init__(self, client, spec, warp, *, face, log, event, ahead=None):
+  def __init__(self, client, spec, warp, *, face, log, event, ahead=None, rules: HoldRules | None = None):
     self._log = log
+    # when held frames hand back (HoldRules); None is the strict constants
+    self.rules = rules
     # warps each frame before camerad publishes it and sends it ahead, when
     # the host and the cameras allow (ahead.AheadWarp); None is every frame
     # warped and sent whole when modeld brings it
@@ -204,6 +262,12 @@ class JetlinkModelState:
     # a row; `behind` says why it should hand back after the last frame
     self._holds: deque[float] = deque()
     self._holds_in_a_row = 0
+    # held frames of the proof past its settling frames, all and running
+    self._proving_holds = 0
+    self._proving_run = 0
+    # the car's speed (m/s), written by modeld before every frame through the
+    # joining model; None until then, which keeps the strict limits
+    self.v_ego: float | None = None
     self.behind: str | None = None
     # whether the last frame published the one before it: the runtime record's
     self.held = False
@@ -342,7 +406,7 @@ class JetlinkModelState:
         raise
     t4 = time.perf_counter()
     held = self.held = model_output is None
-    self.behind = self._note_hold(held)
+    self.behind = self._note_hold(held, self._plan_age(held))
     self.trips.record(t4 - frame.t0, self.client.last_timings[2])
     if self.ahead is not None and not held:
       # by what became of the frame (used ahead, replaced, whole), for the early warp's report
@@ -391,29 +455,56 @@ class JetlinkModelState:
     """What is left of the hold for `frame`, from its warp's start."""
     return HOLD_FRAME - (time.perf_counter() - frame.t0)
 
-  def _note_hold(self, held: bool) -> str | None:
+  def _plan_age(self, held: bool) -> int | None:
+    """How many frames old the plan this frame publishes is: 0 on time, None
+    when held and the client cannot tell."""
+    if not held:
+      return 0
+    answered = getattr(self.client, 'last_frame_id', None)
+    return None if answered is None else max(0, self._frame_id - answered)
+
+  def _note_hold(self, held: bool, age: int | None = None) -> str | None:
     """Why the large model should hand back after this frame, if it should:
-    any held frame among its first PROVING_FRAMES past SETTLING_FRAMES,
+    a held frame among its first PROVING_FRAMES past SETTLING_FRAMES,
     HOLDS_IN_A_ROW held frames running, or more than HOLDS_ALLOWED in
-    HOLD_WINDOW. None while it is keeping up."""
+    HOLD_WINDOW, or what `rules` say instead (HoldRules). None while it is
+    keeping up."""
     if not held:
       self._holds_in_a_row = 0
+      self._proving_run = 0
       return None
     self.trips.held += 1
+    rules = self.rules or strict()
+    if rules.one_late_is_on_time and age is not None and age <= 1:
+      self._holds_in_a_row = 0
+      self._proving_run = 0
+      return None
     now = time.monotonic()
     self._holds.append(now)
     while now - self._holds[0] > HOLD_WINDOW:
       self._holds.popleft()
     self._holds_in_a_row += 1
-    if self._frame_id <= SETTLING_FRAMES:
+    if self._frame_id <= rules.settling:
       return None
-    if self._frame_id <= PROVING_FRAMES:
-      return f'held frame {self._frame_id} of the first {PROVING_FRAMES}'
-    if self._holds_in_a_row >= HOLDS_IN_A_ROW:
+    if self._frame_id <= rules.proving:
+      self._proving_holds += 1
+      self._proving_run += 1
+      if self._proving_holds > rules.proving_allowed or self._proving_run >= rules.proving_in_a_row:
+        return f'held frame {self._frame_id} of the first {rules.proving}'
+      return None
+    in_a_row, allowed = self._hold_limits(rules)
+    if self._holds_in_a_row >= in_a_row:
       return f'held {self._holds_in_a_row} frames in a row'
-    if len(self._holds) > HOLDS_ALLOWED:
+    if len(self._holds) > allowed:
       return f'held {len(self._holds)} frames in {HOLD_WINDOW:.0f} s'
     return None
+
+  def _hold_limits(self, rules: HoldRules) -> tuple[int, int]:
+    """(held frames in a row, held frames in HOLD_WINDOW) allowed at this speed."""
+    v = self.v_ego
+    if v is not None and v < rules.slow_speed:
+      return rules.in_a_row_slow, rules.allowed_slow
+    return rules.in_a_row, rules.allowed
 
   def _outputs(self, model_output: np.ndarray) -> dict[str, np.ndarray]:
     """The output as modeld reads it. An array parsed before (a held frame's)

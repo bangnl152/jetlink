@@ -25,7 +25,7 @@ import numpy as np
 
 import jetlink.openpilot as jo
 from jetlink.comma import gadget
-from jetlink.openpilot import interface, joining, link, status, warp
+from jetlink.openpilot import interface, joining, link, model_state, status, warp
 from jetlink.openpilot.joining import REJOIN_DELAY_QUICK, STABLE_SECONDS, JoiningModelState
 from jetlink.openpilot.status import Status
 from tests.openpilot import fakes
@@ -641,6 +641,44 @@ class JoiningTest(JoiningBase):
     for _ in range(joining.QUICK_RETRIES):
       s._back_off()
     self.assertEqual(round(s._rejoin_at - time.monotonic()), 5)
+
+  def test_over_wifi_a_lag_is_retried_within_seconds(self):
+    # a phone over its hotspot that answered, late: minutes off the large
+    # model were the doubling's, not the phone's
+    s = self._make(self.small, self._connect, self._build, over_wifi=True)
+    self.addCleanup(self._close, s)
+    s._joined_at = 0.0
+    lags, losses = [], []
+    for _ in range(8):
+      t = time.monotonic()
+      s._back_off(lag=True)
+      lags.append(round(s._rejoin_at - t))
+    s._failures = 0
+    for _ in range(8):
+      t = time.monotonic()
+      s._back_off()
+      losses.append(round(s._rejoin_at - t))
+    self.assertEqual(lags, [1, 1, 1, 5, 5, 5, 5, 5])
+    self.assertEqual(losses, [1, 1, 1, 5, 10, 20, 40, 60], 'a lost link backs off as before')
+
+  def test_on_the_cable_a_lag_backs_off_as_ever(self):
+    s = self._state()
+    s._joined_at = 0.0
+    for _ in range(8):
+      s._back_off(lag=True)
+    self.assertGreater(s._rejoin_at - time.monotonic(), 50)
+
+  def test_the_speed_modeld_writes_reaches_the_large_model(self):
+    self.big.v_ego = None
+    s = self._state()
+    self._wait_joined(s)
+    s.v_ego = 12.0
+    s.in_control = False
+    self._run(s)
+    self.assertEqual(self.big.v_ego, 12.0, 'given at the swap')
+    s.v_ego = 20.0
+    self.assertEqual(self.big.v_ego, 20.0, 'and every frame after')
+    self.assertFalse(hasattr(self.small, 'v_ego'), 'no small model reads it')
 
   def test_small_model_failure_is_modelds(self):
     s = self._state()
@@ -1490,7 +1528,20 @@ class AnyForkTest(OpenpilotTest):
         self.addCleanup(JoiningBase._close, s)
         self.assertTrue(wait_for(lambda: link.open_link.called))
         self.assertEqual(link.open_link.call_args.args[1].dial, dial)
+        self.assertEqual(s._over_wifi, dial is not None)
         link.open_link.reset_mock()
+
+  def test_on_wifi_the_large_model_holds_by_the_wifi_rules(self):
+    for mode, rules in (('wifi', model_state.WIFI), ('usb', None)):
+      with self.subTest(mode):
+        self.op.set_mode(mode)
+        joining.JetlinkModelState.reset_mock()
+        s = joining.join(self.parts, 1928, 1208, fakes.SHAPES[0]()[0])
+        self.addCleanup(JoiningBase._close, s)
+        self.assertTrue(wait_for(lambda s=s: s._joined is not None))
+        s.in_control = False
+        s.run({}, {}, {})
+        self.assertIs(joining.JetlinkModelState.call_args.kwargs['rules'], rules)
 
   def test_every_small_model_shape_is_reset_in_place(self):
     for shape in fakes.SHAPES:

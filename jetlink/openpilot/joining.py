@@ -50,6 +50,7 @@ import time
 from jetlink import protocol as P
 from jetlink.comma import gadget
 from jetlink.openpilot.interface import WIFI_DIAL
+from jetlink.openpilot import model_state
 from jetlink.openpilot.model_state import JetlinkModelState
 from jetlink.transport.priority import background_thread
 
@@ -69,6 +70,11 @@ REJOIN_DELAY_QUICK = 1.0
 # dead one, and a full backoff costs 5 to 60 s on the small model. A link
 # that fails on its heels this many times is backed off as usual
 QUICK_RETRIES = 3
+# Over Wi-Fi, the longest wait after a hand-back for lag, where the host
+# answered, late. Doubling to REJOIN_DELAY_MAX kept a phone over its hotspot
+# off the large model for minutes (10, 20, 40, 60, 60 s after runs of half a
+# minute); a lost link and a join that fails back off as before
+LAG_REJOIN_DELAY_MAX = 5.0
 # how often a link that is ready but has nowhere to land gets checked, and
 # how long the check may take; both off the frame loop
 KEEPALIVE_PERIOD = 10.0
@@ -131,8 +137,11 @@ class JoiningModelState:
   """
 
   def __init__(self, small, connect, build, prepare=None, reset_small=None, *, progress, log, in_control=None,
-               name=None):
+               name=None, over_wifi=False):
     self._small = small
+    # the link dials a phone over the network (the wifi setting): a hand-back
+    # for lag is retried within LAG_REJOIN_DELAY_MAX
+    self._over_wifi = over_wifi
     self._active = small
     self._connect = connect
     self._build = build
@@ -199,6 +208,9 @@ class JoiningModelState:
     # on no information
     self._in_control = True
     self._ask_in_control = in_control
+    # the car's speed (m/s), as modeld writes it before every run(); None
+    # until then, which a large model reads as its strict hold limits
+    self._v_ego: float | None = None
     self._stop = threading.Event()
 
     # whether the large model has produced a frame; a first inference that
@@ -313,6 +325,20 @@ class JoiningModelState:
     # that wakes ~300 times a second and takes 6 to 11 % of a core inside modeld
     self._in_control = value
 
+  @property
+  def v_ego(self) -> float | None:
+    return self._v_ego
+
+  @v_ego.setter
+  def v_ego(self, value):
+    # optional, carState.vEgo, written by a modeld that knows it before every
+    # run(), as frame_drop_ratio is: the large model's hold limits read it
+    # (model_state.HoldRules). It lands on the large model while it drives,
+    # and on the one swapped in (_maybe_swap)
+    self._v_ego = value
+    if self._active is not self._small:
+      self._active.v_ego = value
+
   def __getattr__(self, name):
     # Only for names this class does not define, so a read that a comma or
     # sunnypilot sync adds is not an AttributeError on the frame thread (modeld
@@ -406,6 +432,7 @@ class JoiningModelState:
       t0 = time.monotonic()
       big = self._build(client, spec)
       big.lat_delay = getattr(self._small, 'lat_delay', big.lat_delay)
+      big.v_ego = self._v_ego
       self._log.warning("jetlink: built the large model state in %.0f ms", (time.monotonic() - t0) * 1000)
     except Exception:
       self._log.exception("jetlink: could not bring up the large model, staying small")
@@ -433,7 +460,7 @@ class JoiningModelState:
       self._drops += 1
     with self._lock:
       self._retired = (big, why)
-    self._back_off()
+    self._back_off(lag=why in LAGS)
     self._active = self._small
     self._handed_over()
     self._loading = True
@@ -479,7 +506,7 @@ class JoiningModelState:
     except Exception:
       self._log.exception("jetlink: could not say why the link is left")
 
-  def _back_off(self) -> None:
+  def _back_off(self, lag: bool = False) -> None:
     """Push the next attempt out, further each time one fails on its heels.
 
     Each failed cycle is a swap frame, a demote frame and the alerts that go
@@ -497,6 +524,8 @@ class JoiningModelState:
       delay = REJOIN_DELAY_QUICK
     else:
       delay = min(REJOIN_DELAY * 2 ** (self._failures - QUICK_RETRIES - 1), REJOIN_DELAY_MAX)
+    if lag and self._over_wifi:
+      delay = min(delay, LAG_REJOIN_DELAY_MAX)
     self._rejoin_at = time.monotonic() + delay
     self._rejoin.set()
     self._log.warning("jetlink: next attempt in %.0f s (failure %d, link held %.0f s, drop %d, lag %d this drive)",
@@ -813,7 +842,9 @@ def join(parts, cam_w: int, cam_h: int, small) -> JoiningModelState:
     warp = ready.get('warp') if ready.get('geometry') == (img_w * 2, img_h * 2) else None
     if warp is None:
       raise RuntimeError('no prepared warp for the server model geometry')
-    state = JetlinkModelState(client, spec, warp, face=face, log=parts.log, event=op.event)
+    # over Wi-Fi a phone's round trip sits at the hold line: its own rules
+    state = JetlinkModelState(client, spec, warp, face=face, log=parts.log, event=op.event,
+                              rules=model_state.WIFI if link.dial is not None else None)
     # last: its thread has an owner to stop it from here on
     state.ahead = _ahead(ready.get('cameras'), client, warp, (img_w * 2, img_h * 2), parts.log)
     return state
@@ -823,4 +854,4 @@ def join(parts, cam_w: int, cam_h: int, small) -> JoiningModelState:
 
   return JoiningModelState(small, connect, build, prepare, reset_small=lambda: ready['reset_small'](),
                            progress=parts.progress, log=parts.log, in_control=op.in_control,
-                           name=parts.models.name_for)
+                           name=parts.models.name_for, over_wifi=link.dial is not None)
