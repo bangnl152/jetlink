@@ -29,7 +29,11 @@ from pathlib import Path
 
 from jetlink.openpilot.interface import MODES, PORT_MODES, WIFI_DIAL, Keys
 
-# Where the wifi setting dials instead of an iPhone's hotspot (WIFI_DIAL): one
+# With no dial file the wifi setting finds the phone itself, so choosing Wi-Fi
+# in the panels is all it takes: the newest beacon a phone's app sends on any
+# network the comma is on (discovery), else the gateway on wlan0, which is the
+# phone on its own hotspot (an iPhone's is WIFI_DIAL), else WIFI_DIAL.
+# Where the wifi setting dials instead: one
 # line, "host[:port]" (a LAN with static addresses, 192.168.61.2), a network
 # interface whose default gateway is the phone (wlan0, on any phone's hotspot),
 # the phone's name on a network both are on (a car's router whose DNS knows
@@ -189,16 +193,19 @@ def _resolve(name: str, timeout: float = RESOLVE_TIMEOUT) -> str | None:
   return found[0][4][0] if found else None
 
 
-def _discovered(ident: str | None) -> tuple[str, int]:
-  """The phone by its beacons (dial file `auto`), else the gateway on
-  AUTO_IFACE, which is the phone on its own hotspot (an iPhone sends no
-  beacons). Raises ConnectionError when there is neither."""
+def _discovered(ident: str | None, fallback: tuple[str, int] | None = None) -> tuple[str, int]:
+  """The phone by its beacons (dial file `auto`, or none at all), else the
+  gateway on AUTO_IFACE, which is the phone on its own hotspot (an iPhone
+  sends no beacons), else `fallback`. Raises ConnectionError when there is
+  none of them."""
   from jetlink.openpilot import discovery
   found = discovery.find(ident)
   if found is not None:
     return found
   gateway = _gateway(AUTO_IFACE)
   if gateway is None:
+    if fallback is not None:
+      return fallback
     raise ConnectionError(f"no beacon from {'phone ' + ident if ident else 'a phone'} and no gateway on {AUTO_IFACE}")
   return gateway, DIAL_PORT
 
@@ -211,7 +218,9 @@ def wifi_dial(default: tuple[str, int] = WIFI_DIAL) -> tuple[str, int]:
   import ipaddress
   value = dial_configured()
   if value is None:
-    return default
+    # WIFI_DIAL stands for no server named: find the phone. A caller that
+    # names its own server (a bench, a test) is dialed as it says
+    return _discovered(None, fallback=WIFI_DIAL) if default == WIFI_DIAL else default
   if value == AUTO or value.startswith(AUTO + ':'):
     return _discovered(value[len(AUTO) + 1:] or None)
   host, sep, port = value.rpartition(':')

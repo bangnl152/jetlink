@@ -49,7 +49,7 @@ private val wifiSteps = listOf(
     "Phone's hotspot: turn it on at 5 GHz, with Turn off automatically off. Or a car's router: put the phone and the comma on its 5 GHz network, client isolation off.",
     "Put the comma on that network.",
     "In Settings, under Wi-Fi, turn on Connect over Wi-Fi and Allow Running in Background.",
-    "Once: tap Comma Setup to copy a line, and run it on the comma over SSH, with printf 3 > /data/params/d/JetlinkLink. The comma then finds the phone on its own, on the hotspot or the router.",
+    "On the comma, set Jetlink to Wi-Fi in Settings, offroad. It finds the phone on its own, on the hotspot or the router.",
     "Keep the screen on and wait for Connected.",
 )
 

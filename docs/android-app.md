@@ -103,21 +103,19 @@ Either network works, at **5 GHz**:
 
 On the phone, in **Settings > Wi-Fi**, turn on **Connect over Wi-Fi**, leave
 **Compress Frames** on, and tap **Allow Running in Background** if it shows.
-Tap **Comma Setup (once)** to copy a line, and run it on the comma over SSH,
-once:
-
-```sh
-printf 3 > /data/params/d/JetlinkLink                  # Wi-Fi: the USB port is left alone
-echo -n auto:a1b2c3d4 > /data/jetlink_tcp_server       # the line Comma Setup copies
-```
+On the comma, set **Jetlink** to **Wi-Fi** (offroad). Nothing to type over SSH.
 
 With Connect over Wi-Fi on, the phone sends a beacon every second (UDP 5598)
-to each network it is on, with its id. A comma whose dial file says
-`auto:<id>` dials the phone that sent the newest one, wherever it is, on the
-hotspot or the router, at whatever address it got today; `auto` alone dials
-any phone. With no beacon it dials its gateway on `wlan0`, which is the phone
-on its own hotspot (an iPhone's too). A beacon proves nothing: the id keeps a
-second phone from being dialed, not a device set on taking the link.
+to each network it is on, with its id. A comma set to Wi-Fi with no dial file
+dials the phone that sent the newest one, wherever it is, on the hotspot or
+the router, at whatever address it got today. With no beacon it dials its
+gateway on `wlan0`, which is the phone on its own hotspot (an iPhone's too).
+
+A second phone running Jetlink on the same network would be dialed as well.
+To keep to one, tap **Only This Phone** and run the line it copies on the
+comma once: `echo -n auto:<id> > /data/jetlink_tcp_server`. A beacon proves
+nothing: the id keeps a second phone from being dialed, not a device set on
+taking the link.
 
 A fixed server works as before, if you would rather:
 

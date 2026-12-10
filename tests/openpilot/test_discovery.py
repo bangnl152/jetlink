@@ -107,7 +107,7 @@ def test_auto_without_a_beacon_is_the_gateway_on_wlan0():
   with mock.patch.object(discovery, 'find', return_value=None), \
        mock.patch.object(settings, '_gateway', return_value='172.20.10.1') as gateway:
     assert settings.wifi_dial() == ('172.20.10.1', 5599)
-  assert gateway.call_args.args[0] == 'wlan0'
+  assert gateway.call_args.args[0] == settings.AUTO_IFACE
 
 
 def test_auto_with_neither_is_not_dialed_elsewhere():

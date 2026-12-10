@@ -228,9 +228,10 @@ private fun WiFi(values: SettingsValues, info: SettingsInfo, actions: SettingsAc
     val port = info.snapshot.port ?: values.port
     val footer = "Connect over Wi-Fi lets a comma with Jetlink set to Wi-Fi reach this phone on port $port: " +
         "on the phone's hotspot (5 GHz), or on a Wi-Fi network both are on, such as a car's router " +
-        "(5 GHz, client isolation off). The phone announces itself on each network, so the comma finds it " +
-        "whatever its address: tap Comma Setup to copy the line to run on the comma once. Tap an address " +
-        "to copy a line for that address alone. Compress Frames has a comma that can send each frame in " +
+        "(5 GHz, client isolation off). Set Jetlink to Wi-Fi on the comma: the phone announces itself on " +
+        "each network, so the comma finds it at whatever address it has, with nothing to type. " +
+        "With a second phone running Jetlink on the same network, tap Only This Phone and run the line " +
+        "it copies on the comma once. Compress Frames has a comma that can send each frame in " +
         "about 40% of the bytes, for a few milliseconds of its CPU."
     FormSection("Wi-Fi", footer = { FormFooter(footer) }) {
         SwitchRow("Connect over Wi-Fi", values.overWifi, { on -> actions.update { it.copy(overWifi = on) } })
@@ -240,10 +241,9 @@ private fun WiFi(values: SettingsValues, info: SettingsInfo, actions: SettingsAc
             if (info.phoneId.isNotEmpty()) {
                 RowDivider()
                 ValueRow(
-                    "Comma Setup (once)",
+                    "Only This Phone (optional)",
                     "auto:${info.phoneId}",
                     Modifier.clickable { copyLine(context, LocalAddress.autoCommand(info.phoneId)) },
-                    valueColor = MaterialTheme.colorScheme.primary,
                 )
             }
             if (addresses.isEmpty()) {

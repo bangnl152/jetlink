@@ -25,9 +25,31 @@ def make_settings(tmp_path, mode: str) -> settings.Settings:
   return settings.Settings(settings.FileParams(params), keys)
 
 
-def test_without_the_file_the_phones_hotspot_is_dialed():
+def test_without_the_file_and_nothing_found_the_iphones_hotspot_is_dialed():
   assert settings.dial_configured() is None
   assert settings.wifi_dial() == WIFI_DIAL
+
+
+def test_without_the_file_a_beacon_finds_the_phone():
+  # Wi-Fi chosen in the panels and nothing over SSH: a phone on a car's router
+  from jetlink.openpilot import discovery
+  with mock.patch.object(discovery, 'find', return_value=('192.168.1.50', 5599)) as find:
+    assert settings.wifi_dial() == ('192.168.1.50', 5599)
+  assert find.call_args.args[0] is None
+
+
+def test_without_the_file_or_a_beacon_the_gateway_on_wlan0_is_the_phone():
+  # an Android phone's own hotspot, wherever it put its network
+  with mock.patch.object(settings, '_gateway', return_value='10.71.5.1') as gateway:
+    assert settings.wifi_dial() == ('10.71.5.1', 5599)
+  assert gateway.call_args.args[0] == settings.AUTO_IFACE
+
+
+def test_a_server_the_caller_names_is_dialed_without_looking():
+  from jetlink.openpilot import discovery
+  with mock.patch.object(discovery, 'find') as find:
+    assert settings.wifi_dial(('127.0.0.1', 7000)) == ('127.0.0.1', 7000)
+  find.assert_not_called()
 
 
 @pytest.mark.parametrize('line, dial', [('192.168.61.2\n', ('192.168.61.2', 5599)), ('10.0.0.2:6000', ('10.0.0.2', 6000)),
