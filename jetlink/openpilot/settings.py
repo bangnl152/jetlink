@@ -32,8 +32,9 @@ from jetlink.openpilot.interface import MODES, PORT_MODES, WIFI_DIAL, Keys
 # Where the wifi setting dials instead of an iPhone's hotspot (WIFI_DIAL): one
 # line, "host[:port]" (a LAN with static addresses, 192.168.61.2), a network
 # interface whose default gateway is the phone (wlan0, on any phone's hotspot),
-# or the phone's name on a network both are on (a car's router whose DNS knows
-# the phone, jetlink-phone.lan).
+# the phone's name on a network both are on (a car's router whose DNS knows
+# the phone, jetlink-phone.lan), or `auto` / `auto:<id>`: the phone found by
+# the beacons its app sends (discovery), on any network, set once.
 # A server named here also makes a usb or ios setting wifi: a fork's comma side
 # read this file before the wifi setting existed, with the link set to iOS, and
 # that comma must not start holding the port (and drop a red panda on a hub)
@@ -47,6 +48,10 @@ PIPELINE_FILE = Path('/data/jetlink_pipeline')
 ROUTE_FILE = Path('/proc/net/route')
 # the network interfaces there are, by name: a name that is none is a host name
 NET_DIR = Path('/sys/class/net')
+# the dial file's word for: find the phone by its beacons (discovery)
+AUTO = 'auto'
+# where `auto` falls back to the gateway without a beacon: a phone's own hotspot
+AUTO_IFACE = 'wlan0'
 # how long a host name may take to resolve before the join tries again
 RESOLVE_TIMEOUT = 2.0
 
@@ -180,6 +185,20 @@ def _resolve(name: str, timeout: float = RESOLVE_TIMEOUT) -> str | None:
   return found[0][4][0] if found else None
 
 
+def _discovered(ident: str | None) -> tuple[str, int]:
+  """The phone by its beacons (dial file `auto`), else the gateway on
+  AUTO_IFACE, which is the phone on its own hotspot (an iPhone sends no
+  beacons). Raises ConnectionError when there is neither."""
+  from jetlink.openpilot import discovery
+  found = discovery.find(ident)
+  if found is not None:
+    return found
+  gateway = _gateway(AUTO_IFACE)
+  if gateway is None:
+    raise ConnectionError(f"no beacon from {'phone ' + ident if ident else 'a phone'} and no gateway on {AUTO_IFACE}")
+  return gateway, DIAL_PORT
+
+
 def wifi_dial(default: tuple[str, int] = WIFI_DIAL) -> tuple[str, int]:
   """Where the wifi setting dials now: DIAL_FILE's server, else `default`.
   Raises ConnectionError while an interface the file names is down or has no
@@ -189,6 +208,8 @@ def wifi_dial(default: tuple[str, int] = WIFI_DIAL) -> tuple[str, int]:
   value = dial_configured()
   if value is None:
     return default
+  if value == AUTO or value.startswith(AUTO + ':'):
+    return _discovered(value[len(AUTO) + 1:] or None)
   host, sep, port = value.rpartition(':')
   if not sep:
     host, port = value, ''
