@@ -1,5 +1,13 @@
 package io.zoompilot.jetlink.ui.settings
 
+import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings as AndroidSettings
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +63,7 @@ import io.zoompilot.jetlink.server.RunState
 import io.zoompilot.jetlink.server.ServerService
 import io.zoompilot.jetlink.server.Snapshot
 import io.zoompilot.jetlink.settings.Chip
+import io.zoompilot.jetlink.settings.LocalAddress
 import io.zoompilot.jetlink.settings.Processor
 import io.zoompilot.jetlink.settings.SettingsValues
 import io.zoompilot.jetlink.ui.Format
@@ -69,6 +79,7 @@ import io.zoompilot.jetlink.ui.components.ValueRow
 import io.zoompilot.jetlink.ui.components.rememberWifiAddress
 import io.zoompilot.jetlink.usb.UsbState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /** What the Settings rows show beyond the settings themselves. */
@@ -167,7 +178,13 @@ fun SettingsContent(values: SettingsValues, info: SettingsInfo, actions: Setting
     ) {
         Connection(info)
         Performance(values, info, actions)
-        FormSection("Display", footer = { FormFooter("Jetlink keeps serving with the screen off.") }) {
+        WiFi(values, info, actions)
+        val displayFooter = if (values.overWifi) {
+            "Over Wi-Fi, leave Keep Screen On on: Android keeps the phone's Wi-Fi out of power save only while Jetlink is on screen."
+        } else {
+            "Jetlink keeps serving with the screen off."
+        }
+        FormSection("Display", footer = { FormFooter(displayFooter) }) {
             SwitchRow("Keep Screen On", values.keepScreenOn, { on -> actions.update { it.copy(keepScreenOn = on) } })
         }
         info.snapshot.disk?.let { disk ->
@@ -191,6 +208,92 @@ fun SettingsContent(values: SettingsValues, info: SettingsInfo, actions: Setting
         }
         About(values, info, actions)
     }
+}
+
+/**
+ * Connect over Wi-Fi and Compress Frames, outside the developer settings as
+ * on the iPhone: a comma set to Wi-Fi dials this phone on its own hotspot or
+ * on a network both are on (a car's router). Lists where the comma can reach
+ * the phone, with the line to run on the comma for each.
+ */
+@Composable
+private fun WiFi(values: SettingsValues, info: SettingsInfo, actions: SettingsActions) {
+    val context = LocalContext.current
+    val colors = JetlinkTheme.colors
+    val addresses = if (values.overWifi) rememberLocalAddresses() else emptyList()
+    val unrestricted = if (values.overWifi) rememberUnrestricted() else true
+    val port = info.snapshot.port ?: values.port
+    val footer = "Connect over Wi-Fi lets a comma with Jetlink set to Wi-Fi reach this phone on port $port: " +
+        "on the phone's hotspot (5 GHz), or on a Wi-Fi network both are on, such as a car's router " +
+        "(5 GHz, client isolation off, a reserved address for the phone). Tap an address to copy " +
+        "the line to run on the comma. Compress Frames has a comma that can send each frame in " +
+        "about 40% of the bytes, for a few milliseconds of its CPU."
+    FormSection("Wi-Fi", footer = { FormFooter(footer) }) {
+        SwitchRow("Connect over Wi-Fi", values.overWifi, { on -> actions.update { it.copy(overWifi = on) } })
+        RowDivider()
+        SwitchRow("Compress Frames", values.compressFrames, { on -> actions.update { it.copy(compressFrames = on) } })
+        if (values.overWifi) {
+            if (addresses.isEmpty()) {
+                RowDivider()
+                ValueRow("Address", "No Wi-Fi or hotspot", valueColor = colors.secondaryText)
+            }
+            addresses.forEach { address ->
+                RowDivider()
+                ValueRow(
+                    "${address.kind.title} (${address.iface})",
+                    "${address.address}:$port",
+                    Modifier.clickable { copyCommand(context, address) },
+                )
+            }
+            if (!unrestricted) {
+                RowDivider()
+                ActionRow("Allow Running in Background", { askUnrestricted(context) }, color = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+}
+
+/** The phone's addresses, read again every few seconds while shown. */
+@Composable
+private fun rememberLocalAddresses(): List<LocalAddress> {
+    val addresses by produceState(LocalAddress.current()) {
+        while (true) {
+            delay(ADDRESS_REFRESH_MS)
+            value = withContext(Dispatchers.IO) { LocalAddress.current() }
+        }
+    }
+    return addresses
+}
+
+/** Whether Android leaves Jetlink out of battery optimization, read again while shown. */
+@Composable
+private fun rememberUnrestricted(): Boolean {
+    val context = LocalContext.current
+    var unrestricted by remember { mutableStateOf(isUnrestricted(context)) }
+    LaunchedEffect(context) {
+        while (true) {
+            delay(ADDRESS_REFRESH_MS)
+            unrestricted = isUnrestricted(context)
+        }
+    }
+    return unrestricted
+}
+
+private fun isUnrestricted(context: Context): Boolean =
+    context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) ?: true
+
+/** Asks to leave Jetlink out of battery optimization, so Doze does not stop a server a comma dials over Wi-Fi. */
+@SuppressLint("BatteryLife")
+private fun askUnrestricted(context: Context) {
+    val ask = Intent(AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
+    runCatching { context.startActivity(ask) }
+        .recoverCatching { context.startActivity(Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+}
+
+private fun copyCommand(context: Context, address: LocalAddress) {
+    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+    clipboard.setPrimaryClip(ClipData.newPlainText("Jetlink", address.commaCommand))
+    Toast.makeText(context, "Copied: ${address.commaCommand}", Toast.LENGTH_SHORT).show()
 }
 
 @Composable
@@ -220,7 +323,7 @@ private fun Developer(values: SettingsValues, info: SettingsInfo, actions: Setti
         }
         focus.clearFocus()
     }
-    val footer = "For bench tools on a Mac over Wi-Fi or adb. The comma does not use this port. Tap Version 7 times to hide this."
+    val footer = "For bench tools on a Mac over Wi-Fi or adb, and a comma over Wi-Fi (Connect over Wi-Fi). Tap Version 7 times to hide this."
     FormSection("Developer", footer = { FormFooter(footer) }) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 12.dp),
@@ -359,6 +462,7 @@ private fun About(values: SettingsValues, info: SettingsInfo, actions: SettingsA
 }
 
 private const val DEVELOPER_TAPS = 7
+private const val ADDRESS_REFRESH_MS = 3_000L
 
 @Preview(showBackground = true, heightDp = 1500)
 @Composable
@@ -366,7 +470,7 @@ private fun SettingsPreview() {
     JetlinkTheme {
         Column(Modifier.background(JetlinkTheme.colors.grouped)) {
             SettingsContent(
-                SettingsValues(developer = true),
+                SettingsValues(developer = true, overWifi = true),
                 SettingsInfo(
                     snapshot = PreviewData.serving,
                     runState = RunState.Serving,
