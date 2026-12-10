@@ -75,6 +75,16 @@ def test_find_waits_for_a_beacon_no_longer_than_asked():
     assert heard.find(wait=0.05).host == '192.168.1.50'
 
 
+def test_a_listener_that_has_listened_a_while_does_not_wait():
+  # an iPhone on its hotspot sends no beacons: every redial must not wait
+  heard = discovery.Listener(port=0)
+  with mock.patch.object(heard, 'start'):
+    heard._started = discovery.time.monotonic() - 10
+    t = discovery.time.monotonic()
+    assert heard.find(wait=1.0) is None
+    assert discovery.time.monotonic() - t < 0.1
+
+
 def test_a_real_beacon_over_udp_is_heard():
   probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
   probe.bind(('127.0.0.1', 0))

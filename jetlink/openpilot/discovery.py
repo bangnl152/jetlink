@@ -37,7 +37,10 @@ log = logging.getLogger(__name__)
 BEACON_PORT = 5598
 # a beacon older than this names a phone that may have left
 BEACON_TTL = 5.0
-# how long a dial waits for a first beacon (they come every second)
+# how long a dial may wait for a first beacon (they come every second): only
+# while the listener is younger than this. After, what it has heard is all
+# there is, and a phone that sends none (an iPhone, on its hotspot) is dialed
+# at once rather than FIND_WAIT late on every redial
 FIND_WAIT = 1.5
 MAX_BEACON = 1024
 
@@ -78,6 +81,7 @@ class Listener:
     self._cond = threading.Condition()
     self._thread: threading.Thread | None = None
     self._error: str | None = None
+    self._started: float | None = None
 
   def start(self) -> None:
     with self._cond:
@@ -85,6 +89,7 @@ class Listener:
         return
       self._thread = threading.Thread(target=self._run, name='jetlink-beacons', daemon=True)
       self._thread.start()
+      self._started = time.monotonic()
 
   def _run(self) -> None:
     try:
@@ -124,9 +129,11 @@ class Listener:
     return max(fresh, key=lambda b: b.seen, default=None)
 
   def find(self, ident: str | None = None, wait: float = FIND_WAIT) -> Beacon | None:
-    """The newest fresh beacon, waiting up to `wait` for one."""
+    """The newest fresh beacon, waiting for one up to `wait` after the
+    listener started; a listener that has listened that long waits no more."""
     self.start()
-    deadline = time.monotonic() + wait
+    started = self._started if self._started is not None else time.monotonic()
+    deadline = min(time.monotonic() + wait, started + wait)
     while True:
       found = self.newest(ident)
       left = deadline - time.monotonic()
