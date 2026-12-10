@@ -95,9 +95,7 @@ Either network works, at **5 GHz**:
 
 - **The phone's hotspot.** Turn off *Turn off hotspot automatically*.
 - **A Wi-Fi network both are on**, such as a car's router: client (AP)
-  isolation off, a fixed channel that is not DFS (36-48 or 149-165), and the
-  phone's address reserved in the router (on the phone, *Use device MAC* for
-  that network). The phone is a client there, so Jetlink holds a low-latency
+  isolation off, a fixed channel that is not DFS (36-48 or 149-165). The phone is a client there, so Jetlink holds a low-latency
   Wi-Fi lock while it listens; Android honours it only with the screen on, so
   leave **Keep Screen On** on. A frame crosses the air twice on a router, comma
   to router and router to phone; a phone wired to the router's LAN port avoids
@@ -105,14 +103,28 @@ Either network works, at **5 GHz**:
 
 On the phone, in **Settings > Wi-Fi**, turn on **Connect over Wi-Fi**, leave
 **Compress Frames** on, and tap **Allow Running in Background** if it shows.
-The section lists the addresses the comma can reach; tap the one on the
-comma's network to copy the line to run there. On the comma, over SSH:
+Tap **Comma Setup (once)** to copy a line, and run it on the comma over SSH,
+once:
 
 ```sh
-printf 3 > /data/params/d/JetlinkLink              # Wi-Fi: the USB port is left alone
-echo -n wlan0 > /data/jetlink_tcp_server           # on the phone's hotspot
-echo -n 192.168.1.50 > /data/jetlink_tcp_server    # or the phone's address on a router
-echo -n jetlink-phone.lan > /data/jetlink_tcp_server  # or its name, where the router's DNS knows it
+printf 3 > /data/params/d/JetlinkLink                  # Wi-Fi: the USB port is left alone
+echo -n auto:a1b2c3d4 > /data/jetlink_tcp_server       # the line Comma Setup copies
+```
+
+With Connect over Wi-Fi on, the phone sends a beacon every second (UDP 5598)
+to each network it is on, with its id. A comma whose dial file says
+`auto:<id>` dials the phone that sent the newest one, wherever it is, on the
+hotspot or the router, at whatever address it got today; `auto` alone dials
+any phone. With no beacon it dials its gateway on `wlan0`, which is the phone
+on its own hotspot (an iPhone's too). A beacon proves nothing: the id keeps a
+second phone from being dialed, not a device set on taking the link.
+
+A fixed server works as before, if you would rather:
+
+```sh
+echo -n wlan0 > /data/jetlink_tcp_server               # the phone's hotspot
+echo -n 192.168.1.50 > /data/jetlink_tcp_server        # an address on a router
+echo -n jetlink-phone.lan > /data/jetlink_tcp_server   # a name the router's DNS knows
 ```
 
 <a id="prepare-a-model-before-you-drive"></a>

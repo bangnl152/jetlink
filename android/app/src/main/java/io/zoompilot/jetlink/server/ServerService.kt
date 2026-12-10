@@ -102,6 +102,15 @@ class ServerService : LifecycleService() {
                 run == RunState.Serving && values.overWifi
             }.distinctUntilChanged().collectLatest { holdWifiLock(it) }
         }
+        lifecycleScope.launch {
+            // a comma whose dial file says `auto` finds the phone by these, on
+            // any network, at whatever address it has today
+            combine(graph.server.runState, graph.settings.values) { run, values ->
+                if (run == RunState.Serving && values.overWifi) values.port else null
+            }.distinctUntilChanged().collectLatest { port ->
+                if (port != null) Beacon.run(graph.settings.phoneId, port)
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

@@ -151,6 +151,15 @@ data class SettingsValues(
 class Settings(context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE).also(::migrate)
     private val state = MutableStateFlow(read())
+
+    /**
+     * This install's id, made once: the phone's beacons carry it, and a comma
+     * whose dial file says `auto:<id>` dials this phone and no other.
+     */
+    val phoneId: String by lazy {
+        prefs.getString(PHONE_ID, null)?.takeIf { it.matches(PHONE_ID_FORMAT) }
+            ?: newPhoneId().also { prefs.edit().putString(PHONE_ID, it).apply() }
+    }
     val values: StateFlow<SettingsValues> = state.asStateFlow()
 
     fun update(change: (SettingsValues) -> SettingsValues) {
@@ -196,6 +205,12 @@ class Settings(context: Context) {
         private const val DEVELOPER = "developer"
         private const val OVER_WIFI = "overWiFi"
         private const val COMPRESS_FRAMES = "compressFrames"
+        private const val PHONE_ID = "phoneId"
+        private val PHONE_ID_FORMAT = Regex("[0-9a-f]{8}")
+
+        /** Eight hex digits: short enough to read, plenty for one car. */
+        fun newPhoneId(random: java.util.Random = java.security.SecureRandom()): String =
+            "%08x".format(random.nextInt().toLong() and 0xffffffffL)
 
         /** Settings from before Automatic are version 1. */
         private const val CURRENT = 2

@@ -41,6 +41,18 @@ class LocalAddressTest {
     }
 
     @Test
+    fun theCommaIsSetOnceToFindThePhoneByItsId() {
+        assertEquals("echo -n auto:a1b2c3d4 > /data/jetlink_tcp_server", LocalAddress.autoCommand("a1b2c3d4"))
+    }
+
+    @Test
+    fun phoneIdsAreEightHexDigits() {
+        val ids = (1..50).map { Settings.newPhoneId(java.util.Random(it.toLong())) }
+        assertTrue(ids.all { it.matches(Regex("[0-9a-f]{8}")) })
+        assertEquals(java.util.Random(7).let { Settings.newPhoneId(it) }, Settings.newPhoneId(java.util.Random(7)))
+    }
+
+    @Test
     fun listeningOverWifiOrForTheDeveloper() {
         assertFalse(SettingsValues().listening)
         assertTrue(SettingsValues(overWifi = true).listening)

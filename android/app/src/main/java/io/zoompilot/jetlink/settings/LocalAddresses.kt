@@ -8,7 +8,13 @@ import java.net.NetworkInterface
  * interface that is up, and what kind of network it is. A comma set to Wi-Fi
  * dials one of these (the file `/data/jetlink_tcp_server` names it).
  */
-data class LocalAddress(val kind: Kind, val iface: String, val address: String) {
+data class LocalAddress(
+    val kind: Kind,
+    val iface: String,
+    val address: String,
+    /** The network's broadcast address, where the app's beacons go (Beacon). */
+    val broadcast: String? = null,
+) {
     enum class Kind(val title: String) {
         /** The phone's own hotspot: the comma's default gateway on wlan0. */
         Hotspot("Hotspot"),
@@ -30,6 +36,12 @@ data class LocalAddress(val kind: Kind, val iface: String, val address: String) 
 
     companion object {
         const val DIAL_FILE = "/data/jetlink_tcp_server"
+
+        /**
+         * What to run on the comma once so it finds this phone by its beacons
+         * on any network, hotspot or router, whatever address it has.
+         */
+        fun autoCommand(phoneId: String): String = "echo -n auto:$phoneId > $DIAL_FILE"
 
         /**
          * The kind of network an interface is, by its name, or null for one a
@@ -55,9 +67,10 @@ data class LocalAddress(val kind: Kind, val iface: String, val address: String) 
             NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
                 .filter { runCatching { it.isUp && !it.isLoopback }.getOrDefault(false) }
                 .flatMap { iface ->
-                    iface.inetAddresses.toList().filterIsInstance<Inet4Address>().mapNotNull { inet ->
+                    iface.interfaceAddresses.orEmpty().mapNotNull { entry ->
+                        val inet = entry.address as? Inet4Address ?: return@mapNotNull null
                         val address = inet.hostAddress ?: return@mapNotNull null
-                        kindOf(iface.name, address)?.let { LocalAddress(it, iface.name, address) }
+                        kindOf(iface.name, address)?.let { LocalAddress(it, iface.name, address, entry.broadcast?.hostAddress) }
                     }
                 }
                 .sortedBy { it.kind.ordinal }

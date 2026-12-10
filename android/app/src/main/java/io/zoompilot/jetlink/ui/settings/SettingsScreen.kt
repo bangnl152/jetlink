@@ -100,6 +100,8 @@ data class SettingsInfo(
     val automatic: Processor = Processor.Gpu,
     /** What runs the loaded model, when its engine says ("GPU(fp16)"). */
     val accelerator: String? = null,
+    /** This install's id, which its Wi-Fi beacons carry (Settings.phoneId). */
+    val phoneId: String = "",
 )
 
 /** What the Settings rows do. */
@@ -140,6 +142,7 @@ fun SettingsScreen(graph: AppGraph, openConnect: () -> Unit, openLogs: () -> Uni
         snapdragon = Chip.isQualcomm || Chip.isEmulator,
         automatic = Chip.automatic,
         accelerator = snapshot.engine.takeIf { it.state == "ready" }?.accelerator,
+        phoneId = graph.settings.phoneId,
     )
     val actions = SettingsActions(
         update = graph.settings::update,
@@ -225,14 +228,24 @@ private fun WiFi(values: SettingsValues, info: SettingsInfo, actions: SettingsAc
     val port = info.snapshot.port ?: values.port
     val footer = "Connect over Wi-Fi lets a comma with Jetlink set to Wi-Fi reach this phone on port $port: " +
         "on the phone's hotspot (5 GHz), or on a Wi-Fi network both are on, such as a car's router " +
-        "(5 GHz, client isolation off, a reserved address for the phone). Tap an address to copy " +
-        "the line to run on the comma. Compress Frames has a comma that can send each frame in " +
+        "(5 GHz, client isolation off). The phone announces itself on each network, so the comma finds it " +
+        "whatever its address: tap Comma Setup to copy the line to run on the comma once. Tap an address " +
+        "to copy a line for that address alone. Compress Frames has a comma that can send each frame in " +
         "about 40% of the bytes, for a few milliseconds of its CPU."
     FormSection("Wi-Fi", footer = { FormFooter(footer) }) {
         SwitchRow("Connect over Wi-Fi", values.overWifi, { on -> actions.update { it.copy(overWifi = on) } })
         RowDivider()
         SwitchRow("Compress Frames", values.compressFrames, { on -> actions.update { it.copy(compressFrames = on) } })
         if (values.overWifi) {
+            if (info.phoneId.isNotEmpty()) {
+                RowDivider()
+                ValueRow(
+                    "Comma Setup (once)",
+                    "auto:${info.phoneId}",
+                    Modifier.clickable { copyLine(context, LocalAddress.autoCommand(info.phoneId)) },
+                    valueColor = MaterialTheme.colorScheme.primary,
+                )
+            }
             if (addresses.isEmpty()) {
                 RowDivider()
                 ValueRow("Address", "No Wi-Fi or hotspot", valueColor = colors.secondaryText)
@@ -242,7 +255,7 @@ private fun WiFi(values: SettingsValues, info: SettingsInfo, actions: SettingsAc
                 ValueRow(
                     "${address.kind.title} (${address.iface})",
                     "${address.address}:$port",
-                    Modifier.clickable { copyCommand(context, address) },
+                    Modifier.clickable { copyLine(context, address.commaCommand) },
                 )
             }
             if (!unrestricted) {
@@ -290,10 +303,10 @@ private fun askUnrestricted(context: Context) {
         .recoverCatching { context.startActivity(Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
 }
 
-private fun copyCommand(context: Context, address: LocalAddress) {
+private fun copyLine(context: Context, line: String) {
     val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
-    clipboard.setPrimaryClip(ClipData.newPlainText("Jetlink", address.commaCommand))
-    Toast.makeText(context, "Copied: ${address.commaCommand}", Toast.LENGTH_SHORT).show()
+    clipboard.setPrimaryClip(ClipData.newPlainText("Jetlink", line))
+    Toast.makeText(context, "Copied: $line", Toast.LENGTH_SHORT).show()
 }
 
 @Composable
@@ -476,6 +489,7 @@ private fun SettingsPreview() {
                     runState = RunState.Serving,
                     usb = UsbState.Attached,
                     wifi = "192.168.1.23",
+                    phoneId = "a1b2c3d4",
                     runtime = "1.29.0",
                     chip = "Snapdragon 8 Gen 3",
                     version = "0.5.0",
