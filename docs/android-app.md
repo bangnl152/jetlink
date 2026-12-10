@@ -81,6 +81,40 @@ Jetlink runs with the screen off while its notification shows. **Stop** in the
 notification stops the server. Keep the phone charging, out of direct sun,
 and out of thick cases.
 
+<a id="over-wi-fi"></a>
+
+## Over Wi-Fi (experimental)
+
+Instead of the hub and cable, the comma can reach the phone over Wi-Fi, which
+leaves both USB-C ports free. It is less steady than a cable: a frame late on
+the network holds the last plan, and a long stall hands the drive back to the
+small model. See [a phone over its Wi-Fi hotspot](wifi-hotspot.md) for what
+the comma does differently over Wi-Fi.
+
+Either network works, at **5 GHz**:
+
+- **The phone's hotspot.** Turn off *Turn off hotspot automatically*.
+- **A Wi-Fi network both are on**, such as a car's router: client (AP)
+  isolation off, a fixed channel that is not DFS (36-48 or 149-165), and the
+  phone's address reserved in the router (on the phone, *Use device MAC* for
+  that network). The phone is a client there, so Jetlink holds a low-latency
+  Wi-Fi lock while it listens; Android honours it only with the screen on, so
+  leave **Keep Screen On** on. A frame crosses the air twice on a router, comma
+  to router and router to phone; a phone wired to the router's LAN port avoids
+  one of them.
+
+On the phone, in **Settings > Wi-Fi**, turn on **Connect over Wi-Fi**, leave
+**Compress Frames** on, and tap **Allow Running in Background** if it shows.
+The section lists the addresses the comma can reach; tap the one on the
+comma's network to copy the line to run there. On the comma, over SSH:
+
+```sh
+printf 3 > /data/params/d/JetlinkLink              # Wi-Fi: the USB port is left alone
+echo -n wlan0 > /data/jetlink_tcp_server           # on the phone's hotspot
+echo -n 192.168.1.50 > /data/jetlink_tcp_server    # or the phone's address on a router
+echo -n jetlink-phone.lan > /data/jetlink_tcp_server  # or its name, where the router's DNS knows it
+```
+
 <a id="prepare-a-model-before-you-drive"></a>
 
 To download a model ahead of time, see [Models](models.md#prepare-ahead-of-time-optional).
@@ -113,7 +147,8 @@ to stop until you choose **Start Server**.
 
 Tap **Version** under **About** seven times to show **Developer**, with the
 port and Wi-Fi address that bench tools on a Mac use. Jetlink listens on that
-port only while **Developer** shows. The comma does not need it. Tap
-**Version** seven times again to hide it.
+port while **Developer** shows or **Connect over Wi-Fi** is on ([over
+Wi-Fi](#over-wi-fi)); over USB the comma needs neither. Tap **Version** seven
+times again to hide it.
 
 </details>
