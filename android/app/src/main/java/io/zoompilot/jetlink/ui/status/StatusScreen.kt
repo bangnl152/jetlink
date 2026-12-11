@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.zoompilot.jetlink.AppGraph
+import io.zoompilot.jetlink.server.HotspotCall
 import io.zoompilot.jetlink.server.RunState
 import io.zoompilot.jetlink.server.ServerService
 import io.zoompilot.jetlink.ui.JetlinkTheme
@@ -57,6 +58,7 @@ fun rememberStatusState(graph: AppGraph): StatusState {
 @Composable
 fun StatusScreen(graph: AppGraph, state: StatusState, openModels: () -> Unit, openLogs: () -> Unit) {
     val context = LocalContext.current
+    val values by graph.settings.values.collectAsStateWithLifecycle()
     val actions = StatusActions(
         useDefault = { state.defaultModel?.let { row -> graph.scope.launch { useModel(graph, row) } } },
         openModels = openModels,
@@ -73,6 +75,7 @@ fun StatusScreen(graph: AppGraph, state: StatusState, openModels: () -> Unit, op
         start = { ServerService.start(context) },
         refreshCatalog = { graph.scope.launch { graph.server.refreshCatalog() } },
         askUsb = graph.usb::connect,
+        callHotspot = if (values.overWifi) { { HotspotCall.callAndOpen(context, graph) } } else null,
     )
     LinkHaptics(state.snapshot.link.state)
     StatusScaffold(state, actions, openLogs)

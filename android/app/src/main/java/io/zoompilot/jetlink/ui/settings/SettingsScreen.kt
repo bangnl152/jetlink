@@ -47,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
@@ -59,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.zoompilot.jetlink.AppGraph
 import io.zoompilot.jetlink.BuildConfig
+import io.zoompilot.jetlink.server.HotspotCall
 import io.zoompilot.jetlink.server.RunState
 import io.zoompilot.jetlink.server.ServerService
 import io.zoompilot.jetlink.server.Snapshot
@@ -112,6 +114,7 @@ class SettingsActions(
     val stopServer: () -> Unit = {},
     val startServer: () -> Unit = {},
     val restartServer: () -> Unit = {},
+    val callHotspot: () -> Unit = {},
 )
 
 /**
@@ -151,6 +154,7 @@ fun SettingsScreen(graph: AppGraph, openConnect: () -> Unit, openLogs: () -> Uni
         stopServer = { ServerService.start(context, ServerService.ACTION_STOP) },
         startServer = { ServerService.start(context) },
         restartServer = { graph.restartServer(context) },
+        callHotspot = { HotspotCall.callAndOpen(context, graph) },
     )
     Scaffold(
         containerColor = JetlinkTheme.colors.grouped,
@@ -232,7 +236,10 @@ private fun WiFi(values: SettingsValues, info: SettingsInfo, actions: SettingsAc
         "each network, so the comma finds it at whatever address it has, with nothing to type. " +
         "With a second phone running Jetlink on the same network, tap Only This Phone and run the line " +
         "it copies on the comma once. Compress Frames has a comma that can send each frame in " +
-        "about 40% of the bytes, for a few milliseconds of its CPU."
+        "about 40% of the bytes, for a few milliseconds of its CPU. " +
+        "Call Comma to Hotspot: with the phone on the same Wi-Fi as the comma (the car's), asks the comma " +
+        "to join the hotspot named above as soon as it shows, then opens the hotspot settings. The comma " +
+        "needs jetlink_hotspot.py running and the hotspot saved once."
     FormSection("Wi-Fi", footer = { FormFooter(footer) }) {
         SwitchRow("Connect over Wi-Fi", values.overWifi, { on -> actions.update { it.copy(overWifi = on) } })
         RowDivider()
@@ -258,10 +265,47 @@ private fun WiFi(values: SettingsValues, info: SettingsInfo, actions: SettingsAc
                     Modifier.clickable { copyLine(context, address.commaCommand) },
                 )
             }
+            RowDivider()
+            HotspotName(values, actions)
+            RowDivider()
+            ActionRow("Call Comma to Hotspot", actions.callHotspot, color = MaterialTheme.colorScheme.primary)
             if (!unrestricted) {
                 RowDivider()
                 ActionRow("Allow Running in Background", { askUnrestricted(context) }, color = MaterialTheme.colorScheme.primary)
             }
+        }
+    }
+}
+
+/** The hotspot's name as the comma saved it, typed once: Android does not tell an app its hotspot's name. */
+@Composable
+private fun HotspotName(values: SettingsValues, actions: SettingsActions) {
+    val colors = JetlinkTheme.colors
+    val focus = LocalFocusManager.current
+    var text by remember(values.hotspotSsid) { mutableStateOf(values.hotspotSsid) }
+    val apply = {
+        if (text != values.hotspotSsid) actions.update { it.copy(hotspotSsid = text.trim()) }
+        focus.clearFocus()
+    }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Hotspot Name", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Box(Modifier.width(180.dp), contentAlignment = Alignment.CenterEnd) {
+            if (text.isEmpty()) {
+                Text("as on the comma", style = MaterialTheme.typography.bodyLarge, color = colors.secondaryText)
+            }
+            BasicTextField(
+                value = text,
+                onValueChange = { text = it.take(32) },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.secondaryText, textAlign = TextAlign.End),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { apply() }),
+                modifier = Modifier.fillMaxWidth().onFocusChanged { if (!it.isFocused && text != values.hotspotSsid) apply() },
+            )
         }
     }
 }

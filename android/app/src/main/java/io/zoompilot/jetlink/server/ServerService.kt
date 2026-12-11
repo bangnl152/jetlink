@@ -217,6 +217,6 @@ class ServerService : LifecycleService() {
         }
 
         /** The settings the server runs with; the screen's own do not restart it. */
-        private fun serverSettings(values: SettingsValues) = values.copy(keepScreenOn = false)
+        private fun serverSettings(values: SettingsValues) = values.copy(keepScreenOn = false, hotspotSsid = "")
     }
 }

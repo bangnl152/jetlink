@@ -74,6 +74,17 @@
             android:name=".server.ServerService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+        <!-- Call Comma to Hotspot, from the Quick Settings panel. -->
+        <service
+            android:name=".server.HotspotTile"
+            android:exported="true"
+            android:icon="@drawable/ic_notification"
+            android:label="Comma → Hotspot"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <!-- The log file Logs shares. -->
         <provider
