@@ -238,7 +238,7 @@ private fun WiFi(values: SettingsValues, info: SettingsInfo, actions: SettingsAc
         "With a second phone running Jetlink on the same network, tap Only This Phone and run the line " +
         "it copies on the comma once. Compress Frames has a comma that can send each frame in " +
         "about 40% of the bytes, for a few milliseconds of its CPU. " +
-        "Call Comma to Hotspot: turn the hotspot on first, with the phone still on the comma's Wi-Fi " +
+        "Call Comma to Hotspot: turn the hotspot on first (Turn Hotspot On opens its settings), with the phone still on the comma's Wi-Fi " +
         "(the car's); the comma then switches to the hotspot named above at once. The comma needs " +
         "jetlink_hotspot.py running and the hotspot saved once."
     FormSection("Wi-Fi", footer = { FormFooter(footer) }) {
@@ -272,7 +272,8 @@ private fun WiFi(values: SettingsValues, info: SettingsInfo, actions: SettingsAc
             if (rememberHotspotOn()) {
                 ActionRow("Call Comma to Hotspot", actions.callHotspot, color = MaterialTheme.colorScheme.primary)
             } else {
-                ValueRow("Call Comma to Hotspot", "Turn hotspot on first", valueColor = colors.secondaryText)
+                // the call needs the hotspot on: this opens the phone's hotspot settings
+                ActionRow("Turn Hotspot On", { HotspotCall.openHotspotSettings(context) }, color = MaterialTheme.colorScheme.primary)
             }
             if (!unrestricted) {
                 RowDivider()
