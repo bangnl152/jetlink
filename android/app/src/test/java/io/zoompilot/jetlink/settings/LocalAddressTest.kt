@@ -61,9 +61,9 @@ class LocalAddressTest {
     }
 
     @Test
-    fun fastJoinCompressionIsOnByDefaultAndPicksTheLevel() {
-        assertTrue(SettingsValues().fastJoinCompression)
+    fun joiningCompressionDefaultsToTheFastestOfOneToMinusFive() {
         assertEquals(-5, SettingsValues().shadowCodecLevel)
-        assertEquals(1, SettingsValues(fastJoinCompression = false).shadowCodecLevel)
+        assertEquals(listOf(1, -1, -2, -3, -4, -5), SettingsValues.JOIN_LEVELS)
+        assertTrue(SettingsValues().shadowCodecLevel in SettingsValues.JOIN_LEVELS)
     }
 }
