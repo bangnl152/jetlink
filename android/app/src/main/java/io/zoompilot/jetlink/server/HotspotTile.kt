@@ -28,5 +28,6 @@ class HotspotTile : TileService() {
             "Comma asked to join ${ssid.ifEmpty { "the hotspot" }}. Turn the hotspot on now."
         }
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        WifiOffPrompt.start(this, graph.scope)
     }
 }

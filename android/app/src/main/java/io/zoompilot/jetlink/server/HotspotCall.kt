@@ -28,7 +28,9 @@ import java.net.InetAddress
  * comma joins only a network it has saved.
  *
  * Android lets no ordinary app turn the hotspot on, so the user still does
- * that: [openHotspotSettings], or the system's Hotspot tile.
+ * that: [openHotspotSettings], or the system's Hotspot tile. Then
+ * [WifiOffPrompt] offers to turn the phone's Wi-Fi off, which no app may do
+ * either.
  */
 object HotspotCall {
     const val PORT = 5597
@@ -91,6 +93,8 @@ object HotspotCall {
             "Comma asked to join $name. Turn the hotspot on now."
         }
         Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        // once the hotspot is on, offer to turn the phone's own Wi-Fi off
+        WifiOffPrompt.start(context, graph.scope)
         openHotspotSettings(context)
     }
 
