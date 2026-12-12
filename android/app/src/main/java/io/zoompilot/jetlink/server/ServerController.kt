@@ -95,6 +95,7 @@ class ServerController(private val context: Context, private val scope: Coroutin
         // or `adb forward`. Over USB the comma needs neither.
         put("listen", settings.listening)
         put("compress_frames", settings.compressFrames)
+        put("shadow_codec_level", settings.shadowCodecLevel)
         put("usb", true)
         put("preload", true)
         put("chip", Chip.model)

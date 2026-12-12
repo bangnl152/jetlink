@@ -59,4 +59,11 @@ class LocalAddressTest {
         assertTrue(SettingsValues(developer = true).listening)
         assertTrue(SettingsValues().compressFrames)
     }
+
+    @Test
+    fun fastJoinCompressionIsOnByDefaultAndPicksTheLevel() {
+        assertTrue(SettingsValues().fastJoinCompression)
+        assertEquals(-5, SettingsValues().shadowCodecLevel)
+        assertEquals(1, SettingsValues(fastJoinCompression = false).shadowCodecLevel)
+    }
 }

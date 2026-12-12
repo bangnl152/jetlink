@@ -144,6 +144,14 @@ data class SettingsValues(
      */
     val compressFrames: Boolean = true,
     /**
+     * Fast Compression While Joining: while the comma's large model proves
+     * itself behind the small one (a rejoin while driving), the comma
+     * compresses frames at zstd -5 rather than 1, a few ms less of its frame
+     * loop for larger frames. Sent in the hello, so a change takes the next
+     * connection. With Compress Frames off it does nothing.
+     */
+    val fastJoinCompression: Boolean = true,
+    /**
      * The name of this phone's hotspot, as the comma has it saved: Call Comma
      * to Hotspot asks a comma on the same Wi-Fi (a car's router) to switch to
      * it at once (HotspotCall). Android does not let an app read its own
@@ -154,6 +162,14 @@ data class SettingsValues(
 ) {
     /** Does the server listen on [port]? Over Wi-Fi, or for bench tools with [developer] on. */
     val listening: Boolean get() = overWifi || developer
+
+    /** The zstd level the comma uses behind its small model: -5 fast, 1 as every other frame. */
+    val shadowCodecLevel: Int get() = if (fastJoinCompression) FAST_JOIN_LEVEL else NORMAL_LEVEL
+
+    companion object {
+        const val FAST_JOIN_LEVEL = -5
+        const val NORMAL_LEVEL = 1
+    }
 }
 
 class Settings(context: Context) {
@@ -181,6 +197,7 @@ class Settings(context: Context) {
             .putBoolean(DEVELOPER, next.developer)
             .putBoolean(OVER_WIFI, next.overWifi)
             .putBoolean(COMPRESS_FRAMES, next.compressFrames)
+            .putBoolean(FAST_JOIN_COMPRESSION, next.fastJoinCompression)
             .putString(HOTSPOT_SSID, next.hotspotSsid)
             .apply()
         state.value = next
@@ -201,6 +218,7 @@ class Settings(context: Context) {
             developer = prefs.getBoolean(DEVELOPER, Chip.isEmulator),
             overWifi = prefs.getBoolean(OVER_WIFI, defaults.overWifi),
             compressFrames = prefs.getBoolean(COMPRESS_FRAMES, defaults.compressFrames),
+            fastJoinCompression = prefs.getBoolean(FAST_JOIN_COMPRESSION, defaults.fastJoinCompression),
             hotspotSsid = prefs.getString(HOTSPOT_SSID, null) ?: defaults.hotspotSsid,
         )
     }
@@ -215,6 +233,7 @@ class Settings(context: Context) {
         private const val DEVELOPER = "developer"
         private const val OVER_WIFI = "overWiFi"
         private const val COMPRESS_FRAMES = "compressFrames"
+        private const val FAST_JOIN_COMPRESSION = "fastJoinCompression"
         private const val HOTSPOT_SSID = "hotspotSsid"
         private const val PHONE_ID = "phoneId"
         private val PHONE_ID_FORMAT = Regex("[0-9a-f]{8}")

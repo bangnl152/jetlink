@@ -238,6 +238,8 @@ private fun WiFi(values: SettingsValues, info: SettingsInfo, actions: SettingsAc
         "With a second phone running Jetlink on the same network, tap Only This Phone and run the line " +
         "it copies on the comma once. Compress Frames has a comma that can send each frame in " +
         "about 40% of the bytes, for a few milliseconds of its CPU. " +
+        "Fast Compression While Joining has the comma compress faster but larger while the large model " +
+        "rejoins behind the small one, so the comma drops fewer camera frames; it takes effect on the next connection. " +
         "Call Comma to Hotspot: turn the hotspot on first (Turn Hotspot On opens its settings), with the phone still on the comma's Wi-Fi " +
         "(the car's); the comma then switches to the hotspot named above at once. The comma needs " +
         "jetlink_hotspot.py running and the hotspot saved once."
@@ -245,6 +247,14 @@ private fun WiFi(values: SettingsValues, info: SettingsInfo, actions: SettingsAc
         SwitchRow("Connect over Wi-Fi", values.overWifi, { on -> actions.update { it.copy(overWifi = on) } })
         RowDivider()
         SwitchRow("Compress Frames", values.compressFrames, { on -> actions.update { it.copy(compressFrames = on) } })
+        if (values.compressFrames) {
+            RowDivider()
+            SwitchRow(
+                "Fast Compression While Joining",
+                values.fastJoinCompression,
+                { on -> actions.update { it.copy(fastJoinCompression = on) } },
+            )
+        }
         if (values.overWifi) {
             if (info.phoneId.isNotEmpty()) {
                 RowDivider()
