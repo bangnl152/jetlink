@@ -27,10 +27,11 @@ import java.net.InetAddress
  * name every few seconds for two minutes and joins it when it shows. The
  * comma joins only a network it has saved.
  *
- * Android lets no ordinary app turn the hotspot on, so the user still does
- * that: [openHotspotSettings], or the system's Hotspot tile. Then
- * [WifiOffPrompt] offers to turn the phone's Wi-Fi off, which no app may do
- * either.
+ * Android lets no ordinary app turn the hotspot on, so the user does that
+ * first ([openHotspotSettings], or the system's Hotspot tile); the button is
+ * offered only then, and the call says so ("up"): the comma switches at once.
+ * Then [WifiOffPrompt] offers to turn the phone's Wi-Fi off, which no app may
+ * do either.
  */
 object HotspotCall {
     const val PORT = 5597
@@ -38,11 +39,16 @@ object HotspotCall {
     private const val GAP_MS = 800L
     private const val TAG = "jetlink"
 
-    fun payload(phoneId: String, ssid: String): ByteArray = buildJsonObject {
+    /**
+     * The call. [up]: the hotspot is on already, so the comma switches at
+     * once (a few tries in 20 s) rather than waiting for it to show.
+     */
+    fun payload(phoneId: String, ssid: String, up: Boolean = true): ByteArray = buildJsonObject {
         put("jetlink", "hotspot")
         put("v", 1)
         put("id", phoneId)
         put("ssid", ssid.take(32))
+        put("up", up)
     }.toString().toByteArray(Charsets.UTF_8)
 
     /** Where the call goes: the broadcast address of each Wi-Fi network the phone joined. */
@@ -55,10 +61,10 @@ object HotspotCall {
      * returns at once with how many networks it goes to: 0 means the phone is
      * on no Wi-Fi the comma could hear it on.
      */
-    fun send(scope: CoroutineScope, phoneId: String, ssid: String): Int {
+    fun send(scope: CoroutineScope, phoneId: String, ssid: String, up: Boolean = true): Int {
         val now = targets(LocalAddress.current())
         if (now.isEmpty()) return 0
-        val data = payload(phoneId, ssid)
+        val data = payload(phoneId, ssid, up)
         scope.launch(Dispatchers.IO) {
             runCatching {
                 DatagramSocket().use { socket ->
@@ -80,22 +86,26 @@ object HotspotCall {
     }
 
     /**
-     * The button: calls the comma, says where the call went, and opens the
-     * hotspot settings for the user to turn it on.
+     * The button, offered only with the hotspot on: calls the comma over the
+     * Wi-Fi network both are on (the car's), so it switches to the hotspot at
+     * once, says where the call went, and then offers to turn the phone's own
+     * Wi-Fi off. Nothing calls the comma on its own.
      */
-    fun callAndOpen(context: Context, graph: AppGraph) {
+    fun call(context: Context, graph: AppGraph) {
+        if (!WifiOffPrompt.hotspotOn(context)) {
+            Toast.makeText(context, "Turn the hotspot on first", Toast.LENGTH_LONG).show()
+            return
+        }
         val ssid = graph.settings.values.value.hotspotSsid.trim()
-        val networks = send(graph.scope, graph.settings.phoneId, ssid)
+        val networks = send(graph.scope, graph.settings.phoneId, ssid, up = true)
         val name = ssid.ifEmpty { "the comma's saved hotspot" }
         val message = if (networks == 0) {
-            "Not on a Wi-Fi network: the comma will find the hotspot on its own (slower)"
+            "Not on the comma's Wi-Fi: nothing to call over. The comma will find the hotspot on its own (slower)"
         } else {
-            "Comma asked to join $name. Turn the hotspot on now."
+            "Comma asked to switch to $name now"
         }
         Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-        // once the hotspot is on, offer to turn the phone's own Wi-Fi off
-        WifiOffPrompt.start(context, graph.scope)
-        openHotspotSettings(context)
+        if (networks > 0) WifiOffPrompt.start(context, graph.scope)
     }
 
     /** The screens that turn the hotspot on, most direct first; names differ by phone. */

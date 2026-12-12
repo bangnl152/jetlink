@@ -2,6 +2,7 @@ package io.zoompilot.jetlink.server
 
 import io.zoompilot.jetlink.settings.LocalAddress
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -17,6 +18,14 @@ class HotspotCallTest {
         assertEquals(1, msg["v"]!!.jsonPrimitive.int)
         assertEquals("a1b2c3d4", msg["id"]!!.jsonPrimitive.content)
         assertEquals("Bang's Xiaomi", msg["ssid"]!!.jsonPrimitive.content)
+        // the button is offered only with the hotspot on: the comma switches at once
+        assertEquals(true, msg["up"]!!.jsonPrimitive.boolean)
+    }
+
+    @Test
+    fun anOlderStyleCallSaysTheHotspotMayNotBeOnYet() {
+        val msg = Json.parseToJsonElement(String(HotspotCall.payload("a1b2c3d4", "Bang's Xiaomi", up = false))).jsonObject
+        assertEquals(false, msg["up"]!!.jsonPrimitive.boolean)
     }
 
     @Test

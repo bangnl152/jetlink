@@ -64,6 +64,7 @@ import io.zoompilot.jetlink.server.HotspotCall
 import io.zoompilot.jetlink.server.RunState
 import io.zoompilot.jetlink.server.ServerService
 import io.zoompilot.jetlink.server.Snapshot
+import io.zoompilot.jetlink.server.WifiOffPrompt
 import io.zoompilot.jetlink.settings.Chip
 import io.zoompilot.jetlink.settings.LocalAddress
 import io.zoompilot.jetlink.settings.Processor
@@ -154,7 +155,7 @@ fun SettingsScreen(graph: AppGraph, openConnect: () -> Unit, openLogs: () -> Uni
         stopServer = { ServerService.start(context, ServerService.ACTION_STOP) },
         startServer = { ServerService.start(context) },
         restartServer = { graph.restartServer(context) },
-        callHotspot = { HotspotCall.callAndOpen(context, graph) },
+        callHotspot = { HotspotCall.call(context, graph) },
     )
     Scaffold(
         containerColor = JetlinkTheme.colors.grouped,
@@ -237,9 +238,9 @@ private fun WiFi(values: SettingsValues, info: SettingsInfo, actions: SettingsAc
         "With a second phone running Jetlink on the same network, tap Only This Phone and run the line " +
         "it copies on the comma once. Compress Frames has a comma that can send each frame in " +
         "about 40% of the bytes, for a few milliseconds of its CPU. " +
-        "Call Comma to Hotspot: with the phone on the same Wi-Fi as the comma (the car's), asks the comma " +
-        "to join the hotspot named above as soon as it shows, then opens the hotspot settings. The comma " +
-        "needs jetlink_hotspot.py running and the hotspot saved once."
+        "Call Comma to Hotspot: turn the hotspot on first, with the phone still on the comma's Wi-Fi " +
+        "(the car's); the comma then switches to the hotspot named above at once. The comma needs " +
+        "jetlink_hotspot.py running and the hotspot saved once."
     FormSection("Wi-Fi", footer = { FormFooter(footer) }) {
         SwitchRow("Connect over Wi-Fi", values.overWifi, { on -> actions.update { it.copy(overWifi = on) } })
         RowDivider()
@@ -268,7 +269,11 @@ private fun WiFi(values: SettingsValues, info: SettingsInfo, actions: SettingsAc
             RowDivider()
             HotspotName(values, actions)
             RowDivider()
-            ActionRow("Call Comma to Hotspot", actions.callHotspot, color = MaterialTheme.colorScheme.primary)
+            if (rememberHotspotOn()) {
+                ActionRow("Call Comma to Hotspot", actions.callHotspot, color = MaterialTheme.colorScheme.primary)
+            } else {
+                ValueRow("Call Comma to Hotspot", "Turn hotspot on first", valueColor = colors.secondaryText)
+            }
             if (!unrestricted) {
                 RowDivider()
                 ActionRow("Allow Running in Background", { askUnrestricted(context) }, color = MaterialTheme.colorScheme.primary)
@@ -320,6 +325,19 @@ private fun rememberLocalAddresses(): List<LocalAddress> {
         }
     }
     return addresses
+}
+
+/** Whether the phone's hotspot is on, read again while shown. */
+@Composable
+private fun rememberHotspotOn(): Boolean {
+    val context = LocalContext.current
+    val on by produceState(WifiOffPrompt.hotspotOn(context)) {
+        while (true) {
+            delay(HOTSPOT_REFRESH_MS)
+            value = withContext(Dispatchers.IO) { WifiOffPrompt.hotspotOn(context) }
+        }
+    }
+    return on
 }
 
 /** Whether Android leaves Jetlink out of battery optimization, read again while shown. */
@@ -520,6 +538,7 @@ private fun About(values: SettingsValues, info: SettingsInfo, actions: SettingsA
 
 private const val DEVELOPER_TAPS = 7
 private const val ADDRESS_REFRESH_MS = 3_000L
+private const val HOTSPOT_REFRESH_MS = 1_000L
 
 @Preview(showBackground = true, heightDp = 1500)
 @Composable
