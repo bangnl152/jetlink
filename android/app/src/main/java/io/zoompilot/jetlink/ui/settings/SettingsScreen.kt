@@ -231,8 +231,7 @@ private fun WiFi(values: SettingsValues, info: SettingsInfo, actions: SettingsAc
         "Ethernet hub on the phone and one on the comma, joined by the cable. Set Jetlink to LAN on the comma " +
         "(its network mode) and its dial file to auto: the phone announces itself on the cable only, never on " +
         "Wi-Fi or a hotspot, so the comma finds it there at whatever address it has. " +
-        "Compress Frames has a comma that can send each frame in about 40% of the bytes, for a few milliseconds of its CPU: " +
-        "off for a gigabit cable, on for a slower link. " +
+        "Compress Frames has a comma that can send each frame in about 40% of the bytes, for a few milliseconds of its CPU. " +
         "Joining Compression is the zstd level the comma uses while the large model rejoins behind the small one: " +
         "lower is faster but larger, so the comma drops fewer camera frames; it takes effect on the next connection."
     FormSection("Ethernet", footer = { FormFooter(footer) }) {

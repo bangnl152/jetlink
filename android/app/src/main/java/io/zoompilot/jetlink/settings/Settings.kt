@@ -140,12 +140,9 @@ data class SettingsValues(
      * Compress Frames: the server offers to take each frame's image
      * compressed (zstd-hdelta), which a comma that can then does: about 2.5
      * times fewer bytes on the link for a few ms of the comma's CPU a frame.
-     * Off by default: over a gigabit LAN cable a plain frame (393 KB) takes
-     * about 3 ms, less than compressing it costs the comma's frame loop. On
-     * for a slower link (100 Mbit/s Ethernet, Wi-Fi). Plain frames are taken
-     * either way.
+     * Plain frames are taken either way.
      */
-    val compressFrames: Boolean = false,
+    val compressFrames: Boolean = true,
     /**
      * Joining Compression: the zstd level the comma compresses frames at
      * while its large model proves itself behind the small one (a rejoin
@@ -234,18 +231,14 @@ class Settings(context: Context) {
         fun newPhoneId(random: java.util.Random = java.security.SecureRandom()): String =
             "%08x".format(random.nextInt().toLong() and 0xffffffffL)
 
-        /** Settings from before Automatic are version 1; 3 turns Compress Frames off. */
-        private const val CURRENT = 3
+        /** Settings from before Automatic are version 1. */
+        private const val CURRENT = 2
 
         /** Brings settings stored by an older app up to [CURRENT], once. */
         private fun migrate(prefs: SharedPreferences) {
             if (prefs.getInt(VERSION, 1) >= CURRENT) return
-            val stored = prefs.getInt(VERSION, 1)
             val edit = prefs.edit().putInt(VERSION, CURRENT)
-            // 2: Automatic, for a processor stored before it
-            if (stored < 2) migratedProcessor(prefs.getString(PROCESSOR, null))?.let { edit.putString(PROCESSOR, it) }
-            // 3: Compress Frames goes off once, for the gigabit LAN cable; turned on again after, it stays on
-            if (stored < 3) edit.putBoolean(COMPRESS_FRAMES, false)
+            migratedProcessor(prefs.getString(PROCESSOR, null))?.let { edit.putString(PROCESSOR, it) }
             edit.apply()
         }
 
