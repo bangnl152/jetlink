@@ -59,11 +59,4 @@ class LocalAddressTest {
         assertTrue(SettingsValues(developer = true).listening)
         assertTrue(SettingsValues().compressFrames)
     }
-
-    @Test
-    fun joiningCompressionDefaultsToTheFastestOfOneToMinusFive() {
-        assertEquals(-5, SettingsValues().shadowCodecLevel)
-        assertEquals(listOf(1, -1, -2, -3, -4, -5), SettingsValues.JOIN_LEVELS)
-        assertTrue(SettingsValues().shadowCodecLevel in SettingsValues.JOIN_LEVELS)
-    }
 }

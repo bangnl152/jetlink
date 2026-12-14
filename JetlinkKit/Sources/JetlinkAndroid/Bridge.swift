@@ -193,9 +193,7 @@
           configuration: configuration, backend: backend, gadget: gadget, hooks: ServerHooks(
             thermal: { Host.shared.thermal },
             // offer the comma compressed frames (FrameDecoder.codec) unless turned off
-            compressedFrames: (config["compress_frames"] as? Bool) ?? true,
-            // the zstd level a comma uses for frames behind its small model
-            shadowCodecLevel: config["shadow_codec_level"] as? Int))
+            compressedFrames: (config["compress_frames"] as? Bool) ?? true))
         state.reset()
         let events = server.events
         let state = self.state

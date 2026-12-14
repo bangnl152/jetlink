@@ -143,24 +143,10 @@ data class SettingsValues(
      * Plain frames are taken either way.
      */
     val compressFrames: Boolean = true,
-    /**
-     * Joining Compression: the zstd level the comma compresses frames at
-     * while its large model proves itself behind the small one (a rejoin
-     * while driving), one of [JOIN_LEVELS]: 1 as every other frame, down to
-     * -5, fastest and largest, a few ms less of the comma's frame loop. Sent
-     * in the hello, so a change takes the next connection. With Compress
-     * Frames off it does nothing.
-     */
-    val shadowCodecLevel: Int = DEFAULT_JOIN_LEVEL,
 ) {
     /** Does the server listen on [port]? Over Wi-Fi, or for bench tools with [developer] on. */
     val listening: Boolean get() = overWifi || developer
 
-    companion object {
-        /** The levels offered, from the comma's usual 1 to its fastest -5 (0 is zstd's slow default, left out). */
-        val JOIN_LEVELS = listOf(1, -1, -2, -3, -4, -5)
-        const val DEFAULT_JOIN_LEVEL = -5
-    }
 }
 
 class Settings(context: Context) {
@@ -188,7 +174,6 @@ class Settings(context: Context) {
             .putBoolean(DEVELOPER, next.developer)
             .putBoolean(OVER_WIFI, next.overWifi)
             .putBoolean(COMPRESS_FRAMES, next.compressFrames)
-            .putInt(SHADOW_CODEC_LEVEL, next.shadowCodecLevel)
             .apply()
         state.value = next
     }
@@ -208,8 +193,6 @@ class Settings(context: Context) {
             developer = prefs.getBoolean(DEVELOPER, Chip.isEmulator),
             overWifi = prefs.getBoolean(OVER_WIFI, defaults.overWifi),
             compressFrames = prefs.getBoolean(COMPRESS_FRAMES, defaults.compressFrames),
-            shadowCodecLevel = prefs.getInt(SHADOW_CODEC_LEVEL, defaults.shadowCodecLevel)
-                .takeIf { it in SettingsValues.JOIN_LEVELS } ?: defaults.shadowCodecLevel,
         )
     }
 
@@ -223,7 +206,6 @@ class Settings(context: Context) {
         private const val DEVELOPER = "developer"
         private const val OVER_WIFI = "overWiFi"
         private const val COMPRESS_FRAMES = "compressFrames"
-        private const val SHADOW_CODEC_LEVEL = "shadowCodecLevel"
         private const val PHONE_ID = "phoneId"
         private val PHONE_ID_FORMAT = Regex("[0-9a-f]{8}")
 

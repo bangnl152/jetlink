@@ -232,19 +232,11 @@ private fun WiFi(values: SettingsValues, info: SettingsInfo, actions: SettingsAc
         "each network, so the comma finds it at whatever address it has, with nothing to type. " +
         "With a second phone running Jetlink on the same network, tap Only This Phone and run the line " +
         "it copies on the comma once. Compress Frames has a comma that can send each frame in " +
-        "about 40% of the bytes, for a few milliseconds of its CPU. " +
-        "Joining Compression is the zstd level the comma uses while the large model rejoins behind the small one: " +
-        "lower is faster but larger, so the comma drops fewer camera frames; it takes effect on the next connection. " +
-        "Over Ethernet (a USB hub on the phone and one on the comma, joined by a LAN cable) the same applies: " +
-        "the phone announces itself on the wired network too."
+        "about 40% of the bytes, for a few milliseconds of its CPU."
     FormSection("Wi-Fi", footer = { FormFooter(footer) }) {
         SwitchRow("Connect over Wi-Fi", values.overWifi, { on -> actions.update { it.copy(overWifi = on) } })
         RowDivider()
         SwitchRow("Compress Frames", values.compressFrames, { on -> actions.update { it.copy(compressFrames = on) } })
-        if (values.compressFrames) {
-            RowDivider()
-            JoinLevelRow(values, actions)
-        }
         if (values.overWifi) {
             if (info.phoneId.isNotEmpty()) {
                 RowDivider()
@@ -439,43 +431,6 @@ private fun Performance(values: SettingsValues, info: SettingsInfo, actions: Set
             supporting = "Holds the CPU's clocks up between frames.",
         )
     }
-}
-
-/** Joining Compression: one of SettingsValues.JOIN_LEVELS, as the Processor row picks. */
-@Composable
-private fun JoinLevelRow(values: SettingsValues, actions: SettingsActions) {
-    var choosing by remember { mutableStateOf(false) }
-    Box {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clickable(role = Role.DropdownList) { choosing = true }
-                .heightIn(min = 48.dp)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Joining Compression", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-            Spacer(Modifier.width(12.dp))
-            Text(joinLevelTitle(values.shadowCodecLevel), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
-        }
-        DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }, modifier = Modifier.background(JetlinkTheme.colors.card)) {
-            SettingsValues.JOIN_LEVELS.forEach { level ->
-                DropdownMenuItem(
-                    text = { Text(joinLevelTitle(level), fontWeight = if (level == values.shadowCodecLevel) FontWeight.SemiBold else null) },
-                    onClick = {
-                        choosing = false
-                        if (level != values.shadowCodecLevel) actions.update { it.copy(shadowCodecLevel = level) }
-                    },
-                )
-            }
-        }
-    }
-}
-
-private fun joinLevelTitle(level: Int): String = when (level) {
-    1 -> "zstd 1 (as driving)"
-    SettingsValues.DEFAULT_JOIN_LEVEL -> "zstd $level (fastest)"
-    else -> "zstd $level"
 }
 
 @Composable
