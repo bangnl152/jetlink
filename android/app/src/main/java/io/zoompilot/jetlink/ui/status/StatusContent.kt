@@ -34,7 +34,6 @@ import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -98,11 +97,6 @@ fun StatusContent(state: StatusState, modifier: Modifier = Modifier, actions: St
                 verticalArrangement = Arrangement.spacedBy(CardSpacing),
             ) {
                 Banners(state)
-                actions.callHotspot?.takeIf { !state.connected }?.let { call ->
-                    FilledTonalButton(onClick = call, modifier = Modifier.fillMaxWidth()) {
-                        Text("Call Comma to Hotspot")
-                    }
-                }
                 Cards(state, layout, actions)
             }
         }

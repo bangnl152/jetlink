@@ -152,14 +152,6 @@ data class SettingsValues(
      * Frames off it does nothing.
      */
     val shadowCodecLevel: Int = DEFAULT_JOIN_LEVEL,
-    /**
-     * The name of this phone's hotspot, as the comma has it saved: Call Comma
-     * to Hotspot asks a comma on the same Wi-Fi (a car's router) to switch to
-     * it at once (HotspotCall). Android does not let an app read its own
-     * hotspot's name, so it is typed once. Empty: the comma's own
-     * /data/jetlink_hotspot_ssid decides.
-     */
-    val hotspotSsid: String = "",
 ) {
     /** Does the server listen on [port]? Over Wi-Fi, or for bench tools with [developer] on. */
     val listening: Boolean get() = overWifi || developer
@@ -197,7 +189,6 @@ class Settings(context: Context) {
             .putBoolean(OVER_WIFI, next.overWifi)
             .putBoolean(COMPRESS_FRAMES, next.compressFrames)
             .putInt(SHADOW_CODEC_LEVEL, next.shadowCodecLevel)
-            .putString(HOTSPOT_SSID, next.hotspotSsid)
             .apply()
         state.value = next
     }
@@ -219,7 +210,6 @@ class Settings(context: Context) {
             compressFrames = prefs.getBoolean(COMPRESS_FRAMES, defaults.compressFrames),
             shadowCodecLevel = prefs.getInt(SHADOW_CODEC_LEVEL, defaults.shadowCodecLevel)
                 .takeIf { it in SettingsValues.JOIN_LEVELS } ?: defaults.shadowCodecLevel,
-            hotspotSsid = prefs.getString(HOTSPOT_SSID, null) ?: defaults.hotspotSsid,
         )
     }
 
@@ -234,7 +224,6 @@ class Settings(context: Context) {
         private const val OVER_WIFI = "overWiFi"
         private const val COMPRESS_FRAMES = "compressFrames"
         private const val SHADOW_CODEC_LEVEL = "shadowCodecLevel"
-        private const val HOTSPOT_SSID = "hotspotSsid"
         private const val PHONE_ID = "phoneId"
         private val PHONE_ID_FORMAT = Regex("[0-9a-f]{8}")
 

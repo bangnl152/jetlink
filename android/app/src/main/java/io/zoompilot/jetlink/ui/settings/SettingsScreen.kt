@@ -47,7 +47,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
@@ -60,11 +59,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.zoompilot.jetlink.AppGraph
 import io.zoompilot.jetlink.BuildConfig
-import io.zoompilot.jetlink.server.HotspotCall
 import io.zoompilot.jetlink.server.RunState
 import io.zoompilot.jetlink.server.ServerService
 import io.zoompilot.jetlink.server.Snapshot
-import io.zoompilot.jetlink.server.WifiOffPrompt
 import io.zoompilot.jetlink.settings.Chip
 import io.zoompilot.jetlink.settings.LocalAddress
 import io.zoompilot.jetlink.settings.Processor
@@ -115,7 +112,6 @@ class SettingsActions(
     val stopServer: () -> Unit = {},
     val startServer: () -> Unit = {},
     val restartServer: () -> Unit = {},
-    val callHotspot: () -> Unit = {},
 )
 
 /**
@@ -155,7 +151,6 @@ fun SettingsScreen(graph: AppGraph, openConnect: () -> Unit, openLogs: () -> Uni
         stopServer = { ServerService.start(context, ServerService.ACTION_STOP) },
         startServer = { ServerService.start(context) },
         restartServer = { graph.restartServer(context) },
-        callHotspot = { HotspotCall.call(context, graph) },
     )
     Scaffold(
         containerColor = JetlinkTheme.colors.grouped,
@@ -240,9 +235,8 @@ private fun WiFi(values: SettingsValues, info: SettingsInfo, actions: SettingsAc
         "about 40% of the bytes, for a few milliseconds of its CPU. " +
         "Joining Compression is the zstd level the comma uses while the large model rejoins behind the small one: " +
         "lower is faster but larger, so the comma drops fewer camera frames; it takes effect on the next connection. " +
-        "Call Comma to Hotspot: turn the hotspot on first (Turn Hotspot On opens its settings), with the phone still on the comma's Wi-Fi " +
-        "(the car's); the comma then switches to the hotspot named above at once. The comma needs " +
-        "jetlink_hotspot.py running and the hotspot saved once."
+        "Over Ethernet (a USB hub on the phone and one on the comma, joined by a LAN cable) the same applies: " +
+        "the phone announces itself on the wired network too."
     FormSection("Wi-Fi", footer = { FormFooter(footer) }) {
         SwitchRow("Connect over Wi-Fi", values.overWifi, { on -> actions.update { it.copy(overWifi = on) } })
         RowDivider()
@@ -272,52 +266,10 @@ private fun WiFi(values: SettingsValues, info: SettingsInfo, actions: SettingsAc
                     Modifier.clickable { copyLine(context, address.commaCommand) },
                 )
             }
-            RowDivider()
-            HotspotName(values, actions)
-            RowDivider()
-            if (rememberHotspotOn()) {
-                ActionRow("Call Comma to Hotspot", actions.callHotspot, color = MaterialTheme.colorScheme.primary)
-            } else {
-                // the call needs the hotspot on: this opens the phone's hotspot settings
-                ActionRow("Turn Hotspot On", { HotspotCall.openHotspotSettings(context) }, color = MaterialTheme.colorScheme.primary)
-            }
             if (!unrestricted) {
                 RowDivider()
                 ActionRow("Allow Running in Background", { askUnrestricted(context) }, color = MaterialTheme.colorScheme.primary)
             }
-        }
-    }
-}
-
-/** The hotspot's name as the comma saved it, typed once: Android does not tell an app its hotspot's name. */
-@Composable
-private fun HotspotName(values: SettingsValues, actions: SettingsActions) {
-    val colors = JetlinkTheme.colors
-    val focus = LocalFocusManager.current
-    var text by remember(values.hotspotSsid) { mutableStateOf(values.hotspotSsid) }
-    val apply = {
-        if (text != values.hotspotSsid) actions.update { it.copy(hotspotSsid = text.trim()) }
-        focus.clearFocus()
-    }
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text("Hotspot Name", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        Box(Modifier.width(180.dp), contentAlignment = Alignment.CenterEnd) {
-            if (text.isEmpty()) {
-                Text("as on the comma", style = MaterialTheme.typography.bodyLarge, color = colors.secondaryText)
-            }
-            BasicTextField(
-                value = text,
-                onValueChange = { text = it.take(32) },
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.secondaryText, textAlign = TextAlign.End),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { apply() }),
-                modifier = Modifier.fillMaxWidth().onFocusChanged { if (!it.isFocused && text != values.hotspotSsid) apply() },
-            )
         }
     }
 }
@@ -332,19 +284,6 @@ private fun rememberLocalAddresses(): List<LocalAddress> {
         }
     }
     return addresses
-}
-
-/** Whether the phone's hotspot is on, read again while shown. */
-@Composable
-private fun rememberHotspotOn(): Boolean {
-    val context = LocalContext.current
-    val on by produceState(WifiOffPrompt.hotspotOn(context)) {
-        while (true) {
-            delay(HOTSPOT_REFRESH_MS)
-            value = withContext(Dispatchers.IO) { WifiOffPrompt.hotspotOn(context) }
-        }
-    }
-    return on
 }
 
 /** Whether Android leaves Jetlink out of battery optimization, read again while shown. */
@@ -582,7 +521,6 @@ private fun About(values: SettingsValues, info: SettingsInfo, actions: SettingsA
 
 private const val DEVELOPER_TAPS = 7
 private const val ADDRESS_REFRESH_MS = 3_000L
-private const val HOTSPOT_REFRESH_MS = 1_000L
 
 @Preview(showBackground = true, heightDp = 1500)
 @Composable
