@@ -223,22 +223,19 @@ fun SettingsContent(values: SettingsValues, info: SettingsInfo, actions: Setting
 private fun WiFi(values: SettingsValues, info: SettingsInfo, actions: SettingsActions) {
     val context = LocalContext.current
     val colors = JetlinkTheme.colors
-    val addresses = if (values.overWifi) rememberLocalAddresses() else emptyList()
+    // Jetlink runs over the Ethernet cable alone: only its addresses are offered
+    val addresses = if (values.overWifi) rememberLocalAddresses().filter { it.kind == LocalAddress.Kind.Ethernet } else emptyList()
     val unrestricted = if (values.overWifi) rememberUnrestricted() else true
     val port = info.snapshot.port ?: values.port
-    val footer = "Connect over Wi-Fi lets a comma with Jetlink set to Wi-Fi reach this phone on port $port: " +
-        "on the phone's hotspot (5 GHz), or on a Wi-Fi network both are on, such as a car's router " +
-        "(5 GHz, client isolation off). Set Jetlink to Wi-Fi on the comma: the phone announces itself on " +
-        "each network, so the comma finds it at whatever address it has, with nothing to type. " +
-        "With a second phone running Jetlink on the same network, tap Only This Phone and run the line " +
-        "it copies on the comma once. Compress Frames has a comma that can send each frame in " +
-        "about 40% of the bytes, for a few milliseconds of its CPU. " +
+    val footer = "Connect over Ethernet lets a comma reach this phone on port $port over a LAN cable: a USB " +
+        "Ethernet hub on the phone and one on the comma, joined by the cable. Set Jetlink to Wi-Fi on the comma " +
+        "(its network mode) and its dial file to auto: the phone announces itself on the cable only, never on " +
+        "Wi-Fi or a hotspot, so the comma finds it there at whatever address it has. " +
+        "Compress Frames has a comma that can send each frame in about 40% of the bytes, for a few milliseconds of its CPU. " +
         "Joining Compression is the zstd level the comma uses while the large model rejoins behind the small one: " +
-        "lower is faster but larger, so the comma drops fewer camera frames; it takes effect on the next connection. " +
-        "Over Ethernet (a USB hub on the phone and one on the comma, joined by a LAN cable) the same applies: " +
-        "the phone announces itself on the wired network too."
-    FormSection("Wi-Fi", footer = { FormFooter(footer) }) {
-        SwitchRow("Connect over Wi-Fi", values.overWifi, { on -> actions.update { it.copy(overWifi = on) } })
+        "lower is faster but larger, so the comma drops fewer camera frames; it takes effect on the next connection."
+    FormSection("Ethernet", footer = { FormFooter(footer) }) {
+        SwitchRow("Connect over Ethernet", values.overWifi, { on -> actions.update { it.copy(overWifi = on) } })
         RowDivider()
         SwitchRow("Compress Frames", values.compressFrames, { on -> actions.update { it.copy(compressFrames = on) } })
         if (values.compressFrames) {
@@ -256,7 +253,7 @@ private fun WiFi(values: SettingsValues, info: SettingsInfo, actions: SettingsAc
             }
             if (addresses.isEmpty()) {
                 RowDivider()
-                ValueRow("Address", "No Wi-Fi or hotspot", valueColor = colors.secondaryText)
+                ValueRow("Address", "No Ethernet cable", valueColor = colors.secondaryText)
             }
             addresses.forEach { address ->
                 RowDivider()
@@ -344,7 +341,7 @@ private fun Developer(values: SettingsValues, info: SettingsInfo, actions: Setti
         }
         focus.clearFocus()
     }
-    val footer = "For bench tools on a Mac over Wi-Fi or adb, and a comma over Wi-Fi (Connect over Wi-Fi). Tap Version 7 times to hide this."
+    val footer = "For bench tools on a Mac over Wi-Fi or adb, and a comma over Ethernet (Connect over Ethernet). Tap Version 7 times to hide this."
     FormSection("Developer", footer = { FormFooter(footer) }) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 12.dp),

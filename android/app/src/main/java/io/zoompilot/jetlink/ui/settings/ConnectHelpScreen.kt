@@ -46,10 +46,10 @@ private val notes = listOf(
 )
 
 private val wifiSteps = listOf(
-    "Phone's hotspot: turn it on at 5 GHz, with Turn off automatically off. Or a car's router: put the phone and the comma on its 5 GHz network, client isolation off.",
-    "Put the comma on that network.",
-    "In Settings, under Wi-Fi, turn on Connect over Wi-Fi and Allow Running in Background.",
-    "On the comma, set Jetlink to Wi-Fi in Settings, offroad. It finds the phone on its own, on the hotspot or the router.",
+    "Plug a USB Ethernet hub into the phone and one into the comma, and join them with a LAN cable.",
+    "On the comma, give the cable a network that hands out addresses (nmcli, ipv4.method shared) and write auto to /data/jetlink_tcp_server.",
+    "In Settings, under Ethernet, turn on Connect over Ethernet and Allow Running in Background.",
+    "On the comma, set Jetlink to Wi-Fi in Settings, offroad: its network mode, which finds the phone on the cable.",
     "Keep the screen on and wait for Connected.",
 )
 
@@ -79,7 +79,7 @@ fun ConnectHelpScreen(back: () -> Unit) {
                 }
             }
             FormSection(
-                "Over Wi-Fi",
+                "Over Ethernet",
                 footer = { FormFooter("Less steady than a cable: a frame late on the network holds the last plan, and a long stall hands the drive back to the small model.") },
             ) {
                 wifiSteps.forEachIndexed { index, step ->

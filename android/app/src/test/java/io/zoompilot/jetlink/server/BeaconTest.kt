@@ -28,13 +28,22 @@ class BeaconTest {
     }
 
     @Test
-    fun beaconsGoToEachNetworksBroadcastAddressOnce() {
+    fun beaconsGoToEachEthernetBroadcastAddressOnceAndNeverToWiFi() {
         val addresses = listOf(
             LocalAddress(LocalAddress.Kind.Hotspot, "swlan0", "192.168.43.1", "192.168.43.255"),
             LocalAddress(LocalAddress.Kind.WiFi, "wlan0", "192.168.1.50", "192.168.1.255"),
-            LocalAddress(LocalAddress.Kind.WiFi, "wlan0", "192.168.1.51", "192.168.1.255"),
-            LocalAddress(LocalAddress.Kind.Ethernet, "eth0", "10.0.0.2", null),
+            LocalAddress(LocalAddress.Kind.Ethernet, "eth0", "10.42.0.23", "10.42.0.255"),
+            LocalAddress(LocalAddress.Kind.Ethernet, "eth0", "10.42.0.24", "10.42.0.255"),
+            LocalAddress(LocalAddress.Kind.Ethernet, "eth1", "10.0.0.2", null),
         )
-        assertEquals(listOf("192.168.43.255", "192.168.1.255"), Beacon.targets(addresses))
+        assertEquals(listOf("10.42.0.255"), Beacon.targets(addresses))
+    }
+
+    @Test
+    fun aBroadcastAddressFromThePrefix() {
+        assertEquals("10.42.0.255", LocalAddress.broadcastOf("10.42.0.23", 24))
+        assertEquals("192.168.1.127", LocalAddress.broadcastOf("192.168.1.50", 25))
+        assertEquals(null, LocalAddress.broadcastOf("10.42.0", 24))
+        assertEquals(null, LocalAddress.broadcastOf("10.42.0.23", 32))
     }
 }
