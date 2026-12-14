@@ -57,7 +57,7 @@ class LocalAddressTest {
         assertFalse(SettingsValues().listening)
         assertTrue(SettingsValues(overWifi = true).listening)
         assertTrue(SettingsValues(developer = true).listening)
-        assertTrue(SettingsValues().compressFrames)
+        assertFalse(SettingsValues().compressFrames)
     }
 
     @Test
