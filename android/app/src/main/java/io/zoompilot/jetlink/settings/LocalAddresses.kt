@@ -62,16 +62,6 @@ data class LocalAddress(
             }
         }
 
-        /** The broadcast address of `address`'s /`prefix` network, or null for a bad one. */
-        fun broadcastOf(address: String, prefix: Int): String? {
-            val parts = address.split('.').mapNotNull { it.toIntOrNull() }
-            if (parts.size != 4 || parts.any { it !in 0..255 } || prefix !in 1..30) return null
-            val ip = parts.fold(0L) { acc, part -> (acc shl 8) or part.toLong() }
-            val host = (1L shl (32 - prefix)) - 1
-            val b = ip or host
-            return listOf(24, 16, 8, 0).joinToString(".") { ((b shr it) and 0xff).toString() }
-        }
-
         /** The phone's addresses now, hotspot first. Never throws. */
         fun current(): List<LocalAddress> = runCatching {
             NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
@@ -80,10 +70,7 @@ data class LocalAddress(
                     iface.interfaceAddresses.orEmpty().mapNotNull { entry ->
                         val inet = entry.address as? Inet4Address ?: return@mapNotNull null
                         val address = inet.hostAddress ?: return@mapNotNull null
-                        // an interface that reports no broadcast address (some USB Ethernet
-                        // adapters) still has one, from its prefix
-                        val broadcast = entry.broadcast?.hostAddress ?: broadcastOf(address, entry.networkPrefixLength.toInt())
-                        kindOf(iface.name, address)?.let { LocalAddress(it, iface.name, address, broadcast) }
+                        kindOf(iface.name, address)?.let { LocalAddress(it, iface.name, address, entry.broadcast?.hostAddress) }
                     }
                 }
                 .sortedBy { it.kind.ordinal }

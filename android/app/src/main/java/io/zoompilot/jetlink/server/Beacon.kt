@@ -14,12 +14,10 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 
 /**
- * Beacons that let a comma find the phone on the wired network between them
- * without its address (the comma's dial file `auto`;
- * jetlink/openpilot/discovery.py): one every [PERIOD_MS] to the broadcast
- * address of each Ethernet network the phone is on, UDP [PORT], while the
- * server listens. Never on Wi-Fi or the hotspot: Jetlink runs over the cable
- * alone, and a comma that hears no beacon there has nothing to dial.
+ * Beacons that let a comma find the phone on a Wi-Fi network without its
+ * address (the comma's dial file `auto`; jetlink/openpilot/discovery.py): one
+ * every [PERIOD_MS] to the broadcast address of each network the phone is
+ * on, UDP [PORT], while the server listens over Wi-Fi.
  */
 object Beacon {
     const val PORT = 5598
@@ -35,10 +33,9 @@ object Beacon {
         put("name", name.take(64))
     }.toString().toByteArray(Charsets.UTF_8)
 
-    /** Where the beacons go now: each Ethernet network's broadcast address, once. */
+    /** Where the beacons go now: each network's broadcast address, once. */
     fun targets(addresses: List<LocalAddress>): List<String> =
-        addresses.filter { it.kind == LocalAddress.Kind.Ethernet }
-            .mapNotNull { it.broadcast }.filter { it != "0.0.0.0" }.distinct()
+        addresses.mapNotNull { it.broadcast }.filter { it != "0.0.0.0" }.distinct()
 
     /** Sends beacons until cancelled. Never throws for the network. */
     suspend fun run(phoneId: String, port: Int) = withContext(Dispatchers.IO) {
