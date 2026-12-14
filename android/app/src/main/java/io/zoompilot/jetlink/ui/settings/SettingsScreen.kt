@@ -183,7 +183,7 @@ fun SettingsContent(values: SettingsValues, info: SettingsInfo, actions: Setting
         Performance(values, info, actions)
         WiFi(values, info, actions)
         val displayFooter = if (values.overWifi) {
-            "Over LAN, leave Keep Screen On on if Jetlink stalls with the screen off."
+            "Over Wi-Fi, leave Keep Screen On on: Android keeps the phone's Wi-Fi out of power save only while Jetlink is on screen."
         } else {
             "Jetlink keeps serving with the screen off."
         }
@@ -228,7 +228,7 @@ private fun WiFi(values: SettingsValues, info: SettingsInfo, actions: SettingsAc
     val unrestricted = if (values.overWifi) rememberUnrestricted() else true
     val port = info.snapshot.port ?: values.port
     val footer = "Connect over Ethernet lets a comma reach this phone on port $port over a LAN cable: a USB " +
-        "Ethernet hub on the phone and one on the comma, joined by the cable. Set Jetlink to LAN on the comma " +
+        "Ethernet hub on the phone and one on the comma, joined by the cable. Set Jetlink to Wi-Fi on the comma " +
         "(its network mode) and its dial file to auto: the phone announces itself on the cable only, never on " +
         "Wi-Fi or a hotspot, so the comma finds it there at whatever address it has. " +
         "Compress Frames has a comma that can send each frame in about 40% of the bytes, for a few milliseconds of its CPU. " +
@@ -316,7 +316,7 @@ private fun copyLine(context: Context, line: String) {
 
 @Composable
 private fun Connection(info: SettingsInfo) {
-    val link = info.snapshot.medium?.label
+    val link = info.snapshot.medium?.title
         ?: if (info.usb is UsbState.Attached) "Connecting" else "Not Connected"
     FormSection("Connection") {
         ValueRow("Link", link)

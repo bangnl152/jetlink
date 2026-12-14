@@ -60,14 +60,6 @@ class StatusStateTest {
     }
 
     @Test
-    fun aNetworkLinkReadsAsLan() {
-        val state = StatusState(RunState.Serving, fixture.copy(medium = Medium("tcp", "TCP")))
-        assertEquals("Connected over LAN", state.headline)
-        assertEquals("LAN", Medium("tcp", "TCP").label)
-        assertEquals("USB 3", Medium("usb3", "USB 3").label)
-    }
-
-    @Test
     fun waitingForTheComma() {
         val waiting = fixture.copy(link = Link(state = "waiting"), medium = null, recent = null)
         val state = StatusState(RunState.Serving, waiting)

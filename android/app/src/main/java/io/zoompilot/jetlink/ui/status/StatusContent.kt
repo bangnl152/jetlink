@@ -130,7 +130,7 @@ private fun Cards(state: StatusState, layout: CardLayout, actions: StatusActions
             if (serving != null) {
                 LatencyCard(serving)
                 if (state.history.size > 1) HistoryCard(state)
-                SectionHeader("Link", detail = state.medium?.label)
+                SectionHeader("Link", detail = state.medium?.title)
                 LinkTiles(serving)
             }
             SectionHeader("Phone")
@@ -157,7 +157,7 @@ private fun Cards(state: StatusState, layout: CardLayout, actions: StatusActions
             Column(Modifier.weight(1f), verticalArrangement = spacing) {
                 if (serving != null) {
                     if (state.history.size > 1) HistoryCard(state)
-                    SectionHeader("Link", detail = state.medium?.label)
+                    SectionHeader("Link", detail = state.medium?.title)
                     LinkTiles(serving)
                 }
                 SectionHeader("Phone")
@@ -227,7 +227,7 @@ private fun DeviceTiles(state: StatusState) {
             )
             MetricTile(
                 "Link", if (state.medium == null) Icons.Filled.LinkOff else Icons.Filled.Cable, colors.teal,
-                state.medium?.label ?: "None", tile(),
+                state.medium?.title ?: "None", tile(),
                 note = state.linkNote,
                 noteColor = if (state.medium?.slow == true) colors.warning else null,
             )

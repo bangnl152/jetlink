@@ -77,10 +77,7 @@ data class Medium(
     val name: String = "usb",
     val title: String = "USB",
     val slow: Boolean = false,
-) {
-    /** What the screens call it: the network link is the LAN cable to the comma, not the server's "TCP". */
-    val label: String get() = if (name == "tcp") "LAN" else title
-}
+)
 
 @Serializable
 data class Engine(

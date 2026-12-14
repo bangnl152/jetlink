@@ -125,7 +125,7 @@ data class StatusState(
             val summary = summary
             val medium = medium
             return if ((summary == Summary.Connected || summary == Summary.ConnectedSlow) && medium != null) {
-                "Connected over ${medium.label}"
+                "Connected over ${medium.title}"
             } else {
                 summary.title
             }
